@@ -1,4 +1,4 @@
-import { http } from "./http";
+import { http, pimMode } from "./http";
 
 export type ChannelMapping = { id: string; productId: string; channel: string; shop: string; listingId: string; variantId: string; version: number; effectiveAt: string; status: "ACTIVE" | "INACTIVE"; snapshot?: string };
 export type ImportBatch = { id: string; fileName: string; sourceScope: string; checksum: string; createdAt: string; status: "COMPLETED" | "COMPLETED_WITH_ERRORS"; createdCount: number; updatedCount: number; errorCount: number };
@@ -6,22 +6,50 @@ export type PIMException = { id: string; productId: string; owner: string; dueAt
 export type ExportJob = { id: string; channel: string; shop: string; productId: string; status: "EXPORTED" | "BLOCKED"; evidence: string; createdAt: string };
 export type FieldOwner = { id: string; field: string; ownerRole: string; allowedRoles: string[]; sourceSystems: string[] };
 export type AuditLog = { id: string; productId: string; author: string; occurredAt: string; version: number; modified: string[]; reason: string };
+export type AssetRecord = { id: string; code: string; label: string; productId?: string; mimeType?: string; sizeBytes?: number; checksum?: string; isMain?: boolean; rightsRevoked?: boolean; createdAt?: string; updatedAt?: string };
+export type BrandRecord = { id: string; code: string; label: string; description?: string; website?: string; foundedYear?: number };
 
 const list = <T>(path: string) => http.get<T[]>(path).then(response => response.data);
+const legalEntityId = process.env.NEXT_PUBLIC_PIM_LEGAL_ENTITY ?? "DEMO-ENTITY";
+const shopId = process.env.NEXT_PUBLIC_PIM_SHOP ?? "SHOP-DEMO";
+const apiMapping = (item: Record<string, unknown>): ChannelMapping => ({ id: String(item.id), productId: String(item.productId), channel: String(item.channel), shop: String(item.shopId), listingId: String(item.listingId), variantId: String(item.variantId), version: Number(item.mappingVersion), effectiveAt: String(item.effectiveAt), status: String(item.status).toUpperCase() === "ACTIVE" ? "ACTIVE" : "INACTIVE" });
+const apiImport = (item: Record<string, unknown>): ImportBatch => ({ id: String(item.id), fileName: String(item.fileName), sourceScope: String(item.shopId), checksum: String(item.checksum), createdAt: String(item.createdAt), status: String(item.status).includes("Errors") ? "COMPLETED_WITH_ERRORS" : "COMPLETED", createdCount: 0, updatedCount: 0, errorCount: 0 });
+const apiException = (item: Record<string, unknown>): PIMException => ({ id: String(item.id), productId: String(item.productId ?? ""), owner: String(item.ownerRole), dueAt: "", reason: String(item.reasonCode), evidence: String(item.evidence), action: "", status: String(item.status).toUpperCase() === "CLOSED" ? "RESOLVED" : "OPEN", verifiedOutcome: item.verifiedOutcome as string | null });
+const apiExport = (item: Record<string, unknown>): ExportJob => ({ id: String(item.id), channel: "", shop: String(item.shopId), productId: String(item.productId), status: String(item.status).toUpperCase().includes("EXPORTED") ? "EXPORTED" : "BLOCKED", evidence: String(item.evidence), createdAt: String(item.createdAt) });
+const apiAsset = (item: Record<string, unknown>): AssetRecord => ({ id: String(item.id), code: String(item.code), label: String(item.label), productId: item.productId ? String(item.productId) : undefined, mimeType: String(item.mimeType), sizeBytes: Number(item.sizeBytes), checksum: String(item.checksum), isMain: Boolean(item.isMain), rightsRevoked: Boolean(item.rightsRevoked), createdAt: String(item.createdAt ?? ""), updatedAt: String(item.updatedAt ?? "") });
+const apiBrand = (item: Record<string, unknown>): BrandRecord => ({ id: String(item.id), code: String(item.code), label: String(item.label), description: item.description as string | undefined, website: item.website as string | undefined, foundedYear: Number(item.foundedYear ?? 2026) });
 
 export const pimService = {
-  mappings: (productId: string) => list<ChannelMapping>(`/channelMappings?productId=${encodeURIComponent(productId)}`),
-  allMappings: () => list<ChannelMapping>("/channelMappings"),
-  addMapping: (mapping: Omit<ChannelMapping, "id">) => http.post<ChannelMapping>("/channelMappings", mapping).then(response => response.data),
-  updateMapping: (id: string, patch: Partial<ChannelMapping>) => http.patch<ChannelMapping>(`/channelMappings/${id}`, patch).then(response => response.data),
-  imports: () => list<ImportBatch>("/importBatches"),
-  addImport: (batch: Omit<ImportBatch, "id">) => http.post<ImportBatch>("/importBatches", batch).then(response => response.data),
-  exceptions: () => list<PIMException>("/exceptions"),
-  addException: (exception: Omit<PIMException, "id">) => http.post<PIMException>("/exceptions", exception).then(response => response.data),
-  updateException: (id: string, patch: Partial<PIMException>) => http.patch<PIMException>(`/exceptions/${id}`, patch).then(response => response.data),
-  exports: () => list<ExportJob>("/exportJobs"),
-  addExport: (job: Omit<ExportJob, "id">) => http.post<ExportJob>("/exportJobs", job).then(response => response.data),
-  owners: () => list<FieldOwner>("/fieldOwners"),
-  audits: () => list<AuditLog>("/auditLogs"),
-  addAudit: (log: Omit<AuditLog, "id">) => http.post<AuditLog>("/auditLogs", log).then(response => response.data),
+  assets: () => pimMode === "api" ? http.get<Record<string, unknown>[]>(`/assets?legalEntityId=${encodeURIComponent(legalEntityId)}`).then(response => response.data.map(apiAsset)) : Promise.resolve([] as AssetRecord[]),
+  addAsset: (asset: AssetRecord) => pimMode === "api" ? http.post<Record<string, unknown>>("/assets", { legalEntityId, productId: asset.productId ?? null, code: asset.code, label: asset.label, mimeType: asset.mimeType ?? "image/jpeg", sizeBytes: asset.sizeBytes ?? 0, checksum: asset.checksum ?? asset.code, isMain: asset.isMain ?? false }).then(response => apiAsset(response.data)) : Promise.resolve(asset),
+  revokeAsset: (id: string) => pimMode === "api" ? http.post<Record<string, unknown>>(`/assets/${id}/revoke-rights`, {}).then(response => apiAsset(response.data)) : Promise.resolve(undefined),
+  removeAsset: (id: string) => pimMode === "api" ? http.delete(`/assets/${id}`).then(() => undefined) : Promise.resolve(undefined),
+  brands: () => pimMode === "api" ? http.get<Record<string, unknown>[]>(`/brands?legalEntityId=${encodeURIComponent(legalEntityId)}`).then(response => response.data.map(apiBrand)) : Promise.resolve([] as BrandRecord[]),
+  addBrand: (brand: Omit<BrandRecord, "id">) => pimMode === "api" ? http.post<Record<string, unknown>>("/brands", { legalEntityId, code: brand.code, label: brand.label, description: brand.description, website: brand.website }).then(response => apiBrand(response.data)) : Promise.resolve({ ...brand, id: `brand-${brand.code}` }),
+  mappings: (productId: string) => pimMode === "api" ? http.get<Record<string, unknown>[]>(`/mappings?legalEntityId=${encodeURIComponent(legalEntityId)}&productId=${encodeURIComponent(productId)}`).then(response => response.data.map(apiMapping)) : list<ChannelMapping>(`/channelMappings?productId=${encodeURIComponent(productId)}`),
+  allMappings: () => pimMode === "api" ? http.get<Record<string, unknown>[]>(`/mappings?legalEntityId=${encodeURIComponent(legalEntityId)}`).then(response => response.data.map(apiMapping)) : list<ChannelMapping>("/channelMappings"),
+  addMapping: (mapping: Omit<ChannelMapping, "id">) => pimMode === "api" ? http.post<Record<string, unknown>>("/mappings", { legalEntityId, productId: mapping.productId, channel: mapping.channel.toUpperCase(), shopId: mapping.shop, listingId: mapping.listingId, variantId: mapping.variantId, effectiveAt: mapping.effectiveAt, uom: "EA" }).then(response => apiMapping(response.data)) : http.post<ChannelMapping>("/channelMappings", mapping).then(response => response.data),
+  updateMapping: async (id: string, patch: Partial<ChannelMapping>) => {
+    if (pimMode !== "api") return (await http.patch<ChannelMapping>(`/channelMappings/${id}`, patch)).data;
+    const current = (await pimService.allMappings()).find(item => item.id === id); if (!current) throw new Error("Không tìm thấy mapping để thay thế.");
+    return apiMapping((await http.post<Record<string, unknown>>(`/mappings/${id}/supersede`, { effectiveAt: patch.effectiveAt ?? new Date().toISOString(), expectedVersion: current.version })).data);
+  },
+  imports: () => pimMode === "api" ? http.get<Record<string, unknown>[]>(`/imports?legalEntityId=${encodeURIComponent(legalEntityId)}`).then(response => response.data.map(apiImport)) : list<ImportBatch>("/importBatches"),
+  addImport: (batch: Omit<ImportBatch, "id">) => pimMode === "api" ? http.post<Record<string, unknown>>("/imports/preview", { legalEntityId, shopId, fileName: batch.fileName, lines: [] }).then(response => apiImport(response.data)) : http.post<ImportBatch>("/importBatches", batch).then(response => response.data),
+  previewImport: (fileName: string, rows: { line: number; product?: { sku: string; name: string; family: string; version?: number }; error?: string }[]) => http.post<Record<string, unknown>>("/imports/preview", { legalEntityId, shopId, fileName, lines: rows.map(row => ({ lineNumber: row.line, sku: row.product?.sku ?? "", name: row.product?.name ?? null, family: row.product?.family ?? null, expectedVersion: row.product?.version ?? null, rawJson: JSON.stringify({ lineNumber: row.line, sku: row.product?.sku ?? "", name: row.product?.name ?? null, family: row.product?.family ?? null }) })) }).then(response => apiImport(response.data)),
+  commitImport: (id: string) => http.post<Record<string, unknown>>(`/imports/${id}/commit`, {}).then(response => apiImport(response.data)),
+  exceptions: () => pimMode === "api" ? http.get<Record<string, unknown>[]>(`/exceptions?legalEntityId=${encodeURIComponent(legalEntityId)}`).then(response => response.data.map(apiException)) : list<PIMException>("/exceptions"),
+  addException: (exception: Omit<PIMException, "id">) => pimMode === "api" ? http.post<Record<string, unknown>>("/exceptions", { legalEntityId, productId: exception.productId || null, ownerRole: exception.owner, reasonCode: exception.reason, evidence: exception.evidence }).then(response => apiException(response.data)) : http.post<PIMException>("/exceptions", exception).then(response => response.data),
+  updateException: (id: string, patch: Partial<PIMException>) => pimMode === "api" ? http.post<Record<string, unknown>>(`/exceptions/${id}/transition`, { status: patch.status === "RESOLVED" ? "closed" : "ignored", expectedVersion: 1, evidence: patch.evidence ?? "", verifiedOutcome: patch.verifiedOutcome }).then(response => apiException(response.data)) : http.patch<PIMException>(`/exceptions/${id}`, patch).then(response => response.data),
+  exports: () => pimMode === "api" ? http.get<Record<string, unknown>[]>(`/exports?legalEntityId=${encodeURIComponent(legalEntityId)}`).then(response => response.data.map(apiExport)) : list<ExportJob>("/exportJobs"),
+  addExport: async (job: Omit<ExportJob, "id">) => {
+    if (pimMode !== "api") return (await http.post<ExportJob>("/exportJobs", job)).data;
+    const mapping = (await http.get<Record<string, unknown>[]>(`/mappings?legalEntityId=${encodeURIComponent(legalEntityId)}&productId=${encodeURIComponent(job.productId)}&shopId=${encodeURIComponent(job.shop)}`)).data.find(item => String(item.channel).toUpperCase() === job.channel.toUpperCase() && String(item.status).toUpperCase() === "ACTIVE");
+    if (!mapping) throw new Error("Không tìm thấy mapping active cho sản phẩm/kênh này.");
+    const product = await http.get<Record<string, unknown>>(`/products/${job.productId}`);
+    return apiExport((await http.post<Record<string, unknown>>("/exports", { legalEntityId, shopId: job.shop, productId: job.productId, mappingId: mapping.id, expectedProductVersion: product.data.version })).data);
+  },
+  owners: () => pimMode === "api" ? http.get<Record<string, unknown>[]>(`/field-ownership-policies?legalEntityId=${encodeURIComponent(legalEntityId)}`).then(response => response.data.map(item => ({ id: String(item.id), field: String(item.field), ownerRole: String(item.ownerRole), allowedRoles: JSON.parse(String(item.allowedRolesJson)), sourceSystems: JSON.parse(String(item.sourceSystemsJson)) }))) : list<FieldOwner>("/fieldOwners"),
+  audits: () => pimMode === "api" ? http.get<Record<string, unknown>[]>(`/audits?legalEntityId=${encodeURIComponent(legalEntityId)}`).then(response => response.data.map(item => ({ id: String(item.id), productId: String(item.productId ?? ""), author: String(item.actor), occurredAt: String(item.occurredAt), version: 0, modified: [String(item.action)], reason: String(item.detail) }))) : list<AuditLog>("/auditLogs"),
+  addAudit: async (log: Omit<AuditLog, "id">) => { if (pimMode === "api") return { ...log, id: "server-audit" }; return (await http.post<AuditLog>("/auditLogs", log)).data; },
 };

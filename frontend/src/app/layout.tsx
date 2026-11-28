@@ -3,6 +3,7 @@ import "./globals.css";
 import { Providers } from "./providers";
 
 export const metadata: Metadata = {
+  icons: { icon: "/favicon.svg" },
   title: "NexusOMS PIM",
   description: "PIM prototype",
 };
