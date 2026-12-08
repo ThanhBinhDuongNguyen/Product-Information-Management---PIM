@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -10,17 +11,54 @@ using PIM.Application;
 using PIM.Infrastructure;
 
 var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy("sign-in", context => System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "local",
+        _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions { PermitLimit = 20, Window = TimeSpan.FromMinutes(1) }));
+});
+builder.Services.Configure<Microsoft.AspNetCore.Mvc.JsonOptions>(options => options.JsonSerializerOptions.MaxDepth = 32);
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<ICurrentActor, CurrentActor>();
 builder.Services.AddScoped<PimService>();
 builder.Services.AddDbContext<PimDbContext>(options => options.UseSqlite(builder.Configuration.GetConnectionString("PimDb") ?? "Data Source=pim.db"));
 builder.Services.AddControllers().AddJsonOptions(options => { options.JsonSerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase; options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase)); });
 builder.Services.AddProblemDetails(); builder.Services.AddEndpointsApiExplorer(); builder.Services.AddSwaggerGen();
-builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie(options => { options.Cookie.Name = "pim.session"; options.Cookie.HttpOnly = true; options.Cookie.SameSite = SameSiteMode.Strict; options.Events.OnRedirectToLogin = context => { context.Response.StatusCode = StatusCodes.Status401Unauthorized; return Task.CompletedTask; }; options.Events.OnRedirectToAccessDenied = context => { context.Response.StatusCode = StatusCodes.Status403Forbidden; return Task.CompletedTask; }; });
+var secureCookies = builder.Environment.IsDevelopment() ? CookieSecurePolicy.SameAsRequest : CookieSecurePolicy.Always;
+builder.Services.AddAntiforgery(options =>
+{
+    options.HeaderName = "X-CSRF-Token";
+    options.Cookie.Name = "pim.antiforgery";
+    options.Cookie.HttpOnly = true;
+    options.Cookie.SameSite = SameSiteMode.Strict;
+    options.Cookie.SecurePolicy = secureCookies;
+});
+builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie(options => { options.Cookie.Name = "pim.session"; options.Cookie.HttpOnly = true; options.Cookie.SameSite = SameSiteMode.Strict; options.Cookie.SecurePolicy = secureCookies; options.ExpireTimeSpan = TimeSpan.FromHours(4); options.SlidingExpiration = false; options.Events.OnRedirectToLogin = context => { context.Response.StatusCode = StatusCodes.Status401Unauthorized; return Task.CompletedTask; }; options.Events.OnRedirectToAccessDenied = context => { context.Response.StatusCode = StatusCodes.Status403Forbidden; return Task.CompletedTask; }; });
 builder.Services.AddAuthorization(options => options.FallbackPolicy = new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
-builder.Services.AddCors(options => options.AddPolicy("pim", policy => policy.WithOrigins(builder.Configuration.GetSection("Cors:Origins").Get<string[]>() ?? ["http://localhost:3212"]).AllowAnyHeader().AllowAnyMethod().AllowCredentials()));
+var corsOrigins = builder.Configuration.GetSection("Cors:Origins").Get<string[]>()
+    ?? (builder.Environment.IsDevelopment() ? ["http://localhost:3212"] : []);
+builder.Services.AddCors(options => options.AddPolicy("pim", policy => policy.WithOrigins(corsOrigins).AllowAnyHeader().AllowAnyMethod().AllowCredentials()));
 
+builder.WebHost.ConfigureKestrel(options =>
+{
+    options.AddServerHeader = false;
+    options.Limits.MaxRequestBodySize = 10_000_000;
+});
 var app = builder.Build();
+app.Use(async (context, next) =>
+{
+    context.Response.OnStarting(() =>
+    {
+        context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+        if (context.Request.Path.StartsWithSegments("/api") || context.Request.Path.StartsWithSegments("/internal"))
+            context.Response.Headers.CacheControl = "no-store";
+        return Task.CompletedTask;
+    });
+    await next();
+});
+app.UseRouting();
+app.UseRateLimiter();
 app.UseExceptionHandler(errorApp => errorApp.Run(async context =>
 {
     var error = context.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>()?.Error; var correlationId = context.TraceIdentifier;
@@ -37,12 +75,22 @@ app.UseExceptionHandler(errorApp => errorApp.Run(async context =>
     };
     extensions["code"] = code; extensions["correlationId"] = correlationId; context.Response.StatusCode = status; await context.Response.WriteAsJsonAsync(new ProblemDetails { Status = status, Title = code, Detail = detail, Extensions = { ["code"] = code, ["correlationId"] = correlationId, ["reasons"] = extensions.GetValueOrDefault("reasons") } });
 }));
-app.UseSwagger(); app.UseSwaggerUI(); app.UseCors("pim"); app.UseAuthentication();
+if (app.Environment.IsDevelopment()) { app.UseSwagger(); app.UseSwaggerUI(); }
+app.UseCors("pim"); app.UseAuthentication();
 app.Use(async (context, next) =>
 {
-    if (context.Request.Path.StartsWithSegments("/api/pim") && !HttpMethods.IsGet(context.Request.Method) && !context.Request.Path.StartsWithSegments("/api/pim/auth/login"))
+    if (context.User.Identity?.IsAuthenticated == true &&
+        context.Request.Path.StartsWithSegments("/api/pim") &&
+        context.Request.Method is not ("GET" or "HEAD" or "OPTIONS") &&
+        context.GetEndpoint()?.Metadata.GetMetadata<IAllowAnonymous>() is null)
     {
-        var token = context.Request.Cookies["pim.csrf"]; if (string.IsNullOrWhiteSpace(token) || context.Request.Headers["X-CSRF-Token"] != token) { context.Response.StatusCode = 403; await context.Response.WriteAsJsonAsync(new ProblemDetails { Status = 403, Title = "CSRF_DENIED", Extensions = { ["code"] = "CSRF_DENIED", ["correlationId"] = context.TraceIdentifier } }); return; }
+        try { await context.RequestServices.GetRequiredService<IAntiforgery>().ValidateRequestAsync(context); }
+        catch (AntiforgeryValidationException)
+        {
+            context.Response.StatusCode = 403;
+            await context.Response.WriteAsJsonAsync(new ProblemDetails { Status = 403, Title = "CSRF_DENIED", Extensions = { ["code"] = "CSRF_DENIED", ["correlationId"] = context.TraceIdentifier } });
+            return;
+        }
     }
     await next();
 });
