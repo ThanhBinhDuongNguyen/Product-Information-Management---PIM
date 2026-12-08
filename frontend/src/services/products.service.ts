@@ -28,14 +28,25 @@ export const productsService = {
   },
   update: async (id: string, patch: Partial<Product>) => {
     if (pimMode === "api") {
-      const current = await productsService.getById(id);
+      const { data } = await http.get<ApiProduct>(`/products/${id}`);
+      const current = fromApi(data);
       if (patch.status && patch.status !== current.status) {
         const path = patch.status === "ENRICHED" ? "enrich" : patch.status === "READY_FOR_REVIEW" ? "submit-review" : patch.status === "APPROVED" ? "approve" : patch.status === "ARCHIVED" ? "archive" : undefined;
         if (!path) throw new Error("API mode only allows lifecycle changes through review, approval, archive or export commands.");
         const body = path === "approve" ? { expectedVersion: current.version, acceptedWarnings: [] } : { expectedVersion: current.version };
         return fromApi((await http.post<ApiProduct>(`/products/${id}/${path}`, body)).data);
       }
-      return fromApi((await http.patch<ApiProduct>(`/products/${id}`, { product: payload({ ...current, ...patch }), expectedVersion: current.version, reason: "Updated from PIM UI" })).data);
+      const money = {
+        currency: data.currency ?? null,
+        costMinor: data.costMinor ?? null,
+        salePriceMinor: data.salePriceMinor ?? null,
+        voucherFundingMinor: data.voucherFundingMinor ?? null,
+      };
+      if ([money.costMinor, money.salePriceMinor, money.voucherFundingMinor].some(amount => amount !== null && (typeof amount !== "number" || !Number.isSafeInteger(amount)))) {
+        throw new Error("Giá đang lưu vượt độ chính xác của màn hình. Chưa lưu thay đổi để bảo toàn dữ liệu.");
+      }
+      const product = { ...payload({ ...current, ...patch }), ...money };
+      return fromApi((await http.patch<ApiProduct>(`/products/${id}`, { product, expectedVersion: current.version, reason: "Updated from PIM UI" })).data);
     }
     if (patch.sku) { const existing = await productsService.list(); if (existing.some(item => item.id !== id && item.sku.toLowerCase() === patch.sku!.toLowerCase())) throw new Error("SKU already exists."); }
     return (await http.patch<Product>(`/products/${id}`, patch)).data;

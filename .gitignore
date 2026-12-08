@@ -35,4 +35,5 @@ Thumbs.db
 # Local runtime data
 *.pid
 *.pid.lock
+/.test-data/
 

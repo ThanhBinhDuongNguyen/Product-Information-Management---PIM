@@ -1,0 +1,49 @@
+services:
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        NEXT_PUBLIC_PIM_MODE: api
+        PIM_BACKEND_URL: http://backend:8080
+    environment:
+      NEXT_PUBLIC_PIM_MODE: api
+      PIM_BACKEND_URL: http://backend:8080
+    ports:
+      - "127.0.0.1:3212:3000"
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 20s
+  backend:
+    build: ./backend
+    environment:
+      ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Development}
+      ASPNETCORE_HTTP_PORTS: 8080
+      ConnectionStrings__PimDb: Data Source=/app/data/pim.db
+      Cors__Origins__0: http://localhost:3212
+    ports:
+      - "127.0.0.1:5112:8080"
+    volumes:
+      - pim-data:/app/data
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -ec
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/8080;
+          printf 'GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3;
+          read -r response <&3;
+          [[ "$$response" == HTTP/*" 200 "* ]]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 20s
+
+volumes:
+  pim-data:

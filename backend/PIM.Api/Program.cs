@@ -47,6 +47,9 @@ app.Use(async (context, next) =>
     await next();
 });
 app.UseAuthorization(); app.MapControllers();
+app.MapGet("/health", async (PimDbContext db, CancellationToken ct) =>
+    await db.Database.CanConnectAsync(ct) ? Results.Ok(new { status = "ok" }) : Results.StatusCode(503))
+    .AllowAnonymous();
 using (var scope = app.Services.CreateScope()) await DevelopmentSeed.InitializeAsync(scope.ServiceProvider);
 app.Run();
 public partial class Program { }
