@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
@@ -20,6 +21,8 @@ builder.Services.AddRateLimiter(options =>
 });
 builder.Services.Configure<Microsoft.AspNetCore.Mvc.JsonOptions>(options => options.JsonSerializerOptions.MaxDepth = 32);
 builder.Services.AddHttpContextAccessor();
+builder.Services.AddDataProtection().SetApplicationName("Commerce.PIM")
+    .PersistKeysToFileSystem(Directory.CreateDirectory(builder.Configuration["DataProtection:Path"] ?? Path.Combine(builder.Environment.ContentRootPath, ".data", "keys")));
 builder.Services.AddScoped<ICurrentActor, CurrentActor>();
 builder.Services.AddScoped<PimService>();
 builder.Services.AddDbContext<PimDbContext>(options => options.UseSqlite(builder.Configuration.GetConnectionString("PimDb") ?? "Data Source=pim.db"));

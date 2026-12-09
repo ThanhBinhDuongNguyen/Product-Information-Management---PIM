@@ -37,6 +37,7 @@ services:
       ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Development}
       ASPNETCORE_HTTP_PORTS: 8080
       ConnectionStrings__PimDb: Data Source=/app/data/pim.db
+      DataProtection__Path: /app/data/keys
       Cors__Origins__0: http://localhost:3212
     ports:
       - "127.0.0.1:5112:8080"

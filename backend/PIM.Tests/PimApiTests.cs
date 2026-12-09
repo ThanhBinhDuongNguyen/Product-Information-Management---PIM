@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
@@ -18,6 +19,7 @@ public sealed class PimFactory : WebApplicationFactory<Program>
     {
         services.RemoveAll<DbContextOptions<PimDbContext>>(); services.RemoveAll<PimDbContext>();
         services.AddDbContext<PimDbContext>(options => options.UseSqlite($"Data Source={database}"));
+        services.AddDataProtection().UseEphemeralDataProtectionProvider();
     });
 }
 

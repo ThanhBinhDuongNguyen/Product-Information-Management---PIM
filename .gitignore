@@ -33,6 +33,7 @@ pnpm-debug.log*
 Thumbs.db
 
 # Local runtime data
+**/.data/
 *.pid
 *.pid.lock
 /.test-data/
