@@ -1,6 +1,6 @@
 import axios, { type InternalAxiosRequestConfig } from "axios";
 
-export const pimMode = process.env.NEXT_PUBLIC_PIM_MODE === "api" ? "api" : "demo";
+export const pimMode = process.env.NEXT_PUBLIC_PIM_MODE === "demo" ? "demo" : "api";
 const apiBase = process.env.NEXT_PUBLIC_PIM_API_BASE ?? "/api/pim";
 const demoBase = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001";
 
@@ -8,6 +8,11 @@ export const http = axios.create({ baseURL: pimMode === "api" ? apiBase : demoBa
 let csrfToken: string | undefined;
 let login: Promise<void> | undefined;
 const key = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
+
+export async function loginAs(username: string) {
+  const response = await http.post("/auth/login", { username, password: process.env.NEXT_PUBLIC_PIM_DEMO_PASSWORD ?? "PimDemo!2026" }, { headers: { "X-Pim-Login": "1" } });
+  csrfToken = response.data.csrfToken; login = Promise.resolve();
+}
 
 async function authenticate() {
   if (pimMode !== "api" || csrfToken) return;
@@ -25,6 +30,9 @@ http.interceptors.request.use(async (config: InternalAxiosRequestConfig) => {
 });
 
 export function apiError(error: unknown) {
-  if (axios.isAxiosError(error)) return error.response?.data?.detail ?? error.response?.data?.title ?? error.message;
+  if (axios.isAxiosError(error)) {
+     const body = error.response?.data;
+     return body?.detail ?? (body?.errors ? Object.values(body.errors).flat().join(" ") : body?.title) ?? error.message;
+   }
   return error instanceof Error ? error.message : "Không thể kết nối API PIM.";
 }
