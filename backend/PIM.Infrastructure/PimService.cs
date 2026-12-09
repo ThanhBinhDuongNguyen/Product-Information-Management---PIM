@@ -31,6 +31,7 @@ public sealed class PimService(PimDbContext db, ICurrentActor actor)
         var canonical = input with { LegalEntityId = input.LegalEntityId.Trim(), Sku = input.Sku.Trim(), Uom = input.Uom.Trim().ToUpperInvariant(), BrandCode = input.BrandCode.Trim(), Gtin = input.Gtin?.Trim(), Currency = input.Currency?.Trim().ToUpperInvariant() };
         return await IdempotentAsync("product:create:" + canonical.LegalEntityId, idempotencyKey, canonical, async () =>
         {
+            await using var transaction = await db.Database.BeginTransactionAsync(ct);
             await EnsureWriterAsync(canonical.LegalEntityId, "SHOP-DEMO", ct);
             var values = JsonSerializer.SerializeToElement(canonical);
              foreach (var policy in await db.FieldOwnershipPolicies.Where(x => x.LegalEntityId == canonical.LegalEntityId).ToListAsync(ct)) {
@@ -40,9 +41,10 @@ public sealed class PimService(PimDbContext db, ICurrentActor actor)
                  if (!actor.Roles.Contains(PimRoles.Admin) && !allowed.Any(actor.Roles.Contains)) throw new UnauthorizedAccessException("FIELD_DENIED:" + policy.Field);
              }
              Validate(canonical);
+            await EnsureUniqueBarcodeAsync(FromInput(canonical), ct);
             await CatalogSchema.ValidateAsync(db, FromInput(canonical), false, ct);
             var product = FromInput(canonical); product.Id = Guid.NewGuid(); product.NormalizedSku = Normalize(canonical.Sku);
-            db.Products.Add(product); await VersionAndAuditAsync(product, "Product created", "Initial catalog draft", ct); await db.SaveChangesAsync(ct); return ToDto(product);
+            db.Products.Add(product); await VersionAndAuditAsync(product, "Product created", "Initial catalog draft", ct); await db.SaveChangesAsync(ct); await transaction.CommitAsync(ct); return ToDto(product);
         }, ct);
     }
 
@@ -52,6 +54,7 @@ public sealed class PimService(PimDbContext db, ICurrentActor actor)
         actor.RequireLegalEntity(product.LegalEntityId); actor.RequireRole(PimRoles.CatalogEditor, PimRoles.CatalogApprover, PimRoles.Steward, PimRoles.Admin);
         return await IdempotentAsync("product:update:" + id, idempotencyKey, input, async () =>
         {
+            await using var transaction = await db.Database.BeginTransactionAsync(ct);
             if (product.Version != input.ExpectedVersion) throw new ConflictException("VERSION_CONFLICT");
             await EnsureWriterAsync(product.LegalEntityId, "SHOP-DEMO", ct); Validate(input.Product);
             if (product.LegalEntityId != input.Product.LegalEntityId) throw new ArgumentException("Cannot change legal entity.");
@@ -68,10 +71,11 @@ public sealed class PimService(PimDbContext db, ICurrentActor actor)
                 var allowed = policy is null ? new[] { PimRoles.CatalogEditor, PimRoles.Steward } : JsonSerializer.Deserialize<string[]>(policy.AllowedRolesJson) ?? [];
                 if (!actor.Roles.Contains(PimRoles.Admin) && !allowed.Any(actor.Roles.Contains)) throw new UnauthorizedAccessException("FIELD_DENIED:" + property.Name);
             }
+            await EnsureUniqueBarcodeAsync(FromInput(input.Product), ct, product.Id);
             await CatalogSchema.ValidateAsync(db, FromInput(input.Product), false, ct);
             Apply(product, input.Product); product.Version++; product.UpdatedAt = DateTimeOffset.UtcNow;
             if (product.Status is ProductStatus.Approved or ProductStatus.Exported) product.Status = ProductStatus.Draft;
-            await VersionAndAuditAsync(product, "Product updated", input.Reason, ct); await db.SaveChangesAsync(ct); return ToDto(product);
+            await VersionAndAuditAsync(product, "Product updated", input.Reason, ct); await db.SaveChangesAsync(ct); await transaction.CommitAsync(ct); return ToDto(product);
         }, ct);
     }
 
@@ -83,6 +87,7 @@ public sealed class PimService(PimDbContext db, ICurrentActor actor)
         {
             await EnsureWriterAsync(product.LegalEntityId, "SHOP-DEMO", ct);
             if (product.Version != expectedVersion) throw new ConflictException("VERSION_CONFLICT");
+            await EnsureUniqueBarcodeAsync(product, ct, product.Id);
             await CatalogSchema.ValidateAsync(db, product, true, ct);
             var holds = GateErrors(product, true); if (holds.Count > 0) throw new HoldException("VALIDATION_ERROR", holds);
             if (product.Status is not (ProductStatus.Draft or ProductStatus.Enriched)) throw new ConflictException("Only Draft or Enriched products can be reviewed.");
@@ -118,6 +123,7 @@ public sealed class PimService(PimDbContext db, ICurrentActor actor)
             // small and remains correctly ordered in-process for the SQLite development store.
             var submission = (await db.AuditLogs.Where(x => x.ProductId == id && x.Action == "Submitted for review").ToListAsync(ct)).OrderByDescending(x => x.OccurredAt).FirstOrDefault();
             if (submission?.Actor == actor.UserId) throw new UnauthorizedAccessException("Maker and checker must be different users.");
+            await EnsureUniqueBarcodeAsync(product, ct, product.Id);
             await CatalogSchema.ValidateAsync(db, product, true, ct);
             var lastApproval = (await db.ApprovalRecords.Where(x => x.ProductId == id).ToListAsync(ct)).OrderByDescending(x => x.ApprovedAt).FirstOrDefault();
              var edits = await db.AuditLogs.Where(x => x.ProductId == id && x.Actor == actor.UserId && (x.Action == "Product created" || x.Action == "Product updated" || x.Action == "Media changed")).ToListAsync(ct);
@@ -151,8 +157,8 @@ public sealed class PimService(PimDbContext db, ICurrentActor actor)
             await using var transaction = await db.Database.BeginTransactionAsync(ct);
             // SQLite cannot translate DateTimeOffset range comparisons. Restrict by the
             // business key in SQL, then evaluate the effective interval in the domain.
-            var candidates = await db.ChannelMappings.Where(x => x.LegalEntityId == input.LegalEntityId && x.Channel == input.Channel && x.ShopId == input.ShopId && x.ListingId == input.ListingId && x.VariantId == input.VariantId && x.Status == MappingStatus.Active).ToListAsync(ct);
-            var conflicting = candidates.Any(x => x.EffectiveAt <= input.EffectiveAt && (x.EffectiveUntil == null || x.EffectiveUntil > input.EffectiveAt));
+            var candidates = await db.ChannelMappings.Where(x => x.LegalEntityId == input.LegalEntityId && x.Channel == input.Channel && x.ShopId == input.ShopId && x.ListingId == input.ListingId && x.VariantId == input.VariantId && x.Status != MappingStatus.Withdrawn).ToListAsync(ct);
+            var conflicting = candidates.Any(x => x.EffectiveUntil == null || x.EffectiveUntil > input.EffectiveAt);
             if (conflicting) throw new ConflictException("A listing variant already has an active mapping at this effective time.");
             var version = (await db.ChannelMappings.Where(x => x.LegalEntityId == input.LegalEntityId && x.Channel == input.Channel && x.ShopId == input.ShopId && x.ListingId == input.ListingId && x.VariantId == input.VariantId).Select(x => (int?)x.MappingVersion).MaxAsync(ct) ?? 0) + 1;
             var mapping = new ChannelMapping { Id = Guid.NewGuid(), LegalEntityId = input.LegalEntityId, ProductId = product.Id, Channel = input.Channel, ShopId = input.ShopId, ListingId = input.ListingId, VariantId = input.VariantId, MappingVersion = version, EffectiveAt = input.EffectiveAt, Status = MappingStatus.Active, Uom = input.Uom };
@@ -228,6 +234,7 @@ public sealed class PimService(PimDbContext db, ICurrentActor actor)
             var mapping = await db.ChannelMappings.SingleOrDefaultAsync(x => x.Id == input.MappingId && x.ShopId == input.ShopId && x.LegalEntityId == input.LegalEntityId && x.ProductId == input.ProductId && x.Status == MappingStatus.Active, ct) ?? throw new KeyNotFoundException();
             await EnsureWriterAsync(product.LegalEntityId, input.ShopId, ct);
             if (product.Version != input.ExpectedProductVersion) throw new ConflictException("VERSION_CONFLICT");
+            await EnsureUniqueBarcodeAsync(product, ct, product.Id);
             await CatalogSchema.ValidateAsync(db, product, true, ct);
             var holds = GateErrors(product, true); if (holds.Count > 0) throw new HoldException("VALIDATION_ERROR", holds);
             if (product.Status is not (ProductStatus.Approved or ProductStatus.Exported)) throw new HoldException("VALIDATION_ERROR", ["Product must be Approved before export."]);
@@ -288,6 +295,14 @@ public sealed class PimService(PimDbContext db, ICurrentActor actor)
         try { await db.SaveChangesAsync(ct); } catch (DbUpdateException) { var concurrent = await db.IdempotencyRecords.SingleOrDefaultAsync(x => x.Scope == scope && x.Key == key, ct); if (concurrent is null || concurrent.PayloadHash != hash) throw new ConflictException("IDEMPOTENCY_CONFLICT"); return JsonSerializer.Deserialize<T>(concurrent.ResponseJson)!; }
         return result;
     }
+    private async Task EnsureUniqueBarcodeAsync(Product product, CancellationToken ct, Guid? exceptId = null)
+    {
+        if (string.IsNullOrWhiteSpace(product.Gtin)) return;
+        var gtin = product.Gtin.Trim();
+        if (await db.Products.AnyAsync(x => x.LegalEntityId == product.LegalEntityId && x.Id != exceptId && x.Gtin != null && x.Gtin.Trim() == gtin && x.Uom == product.Uom, ct))
+            throw new ConflictException("Barcode đã được dùng bởi SKU khác trong cùng pháp nhân và đơn vị tính.");
+    }
+
     private static Product FromInput(ProductInput x) => new() { LegalEntityId = x.LegalEntityId.Trim(), Sku = x.Sku.Trim(), Name = x.Name.Trim(), Family = x.Family.Trim(), Uom = x.Uom.Trim().ToUpperInvariant(), BrandCode = x.BrandCode.Trim(), Gtin = x.Gtin?.Trim(), NetWeight = x.NetWeight, GrossWeight = x.GrossWeight, Length = x.Length, Width = x.Width, Height = x.Height, CountryOfOrigin = x.CountryOfOrigin?.Trim(), WarrantyMonths = x.WarrantyMonths, ReturnPolicy = x.ReturnPolicy?.Trim(), ContactEmail = x.ContactEmail?.Trim(), Currency = x.Currency?.Trim().ToUpperInvariant(), CostMinor = x.CostMinor, SalePriceMinor = x.SalePriceMinor, SellerFeeRate = x.SellerFeeRate, VoucherFundingMinor = x.VoucherFundingMinor, MinimumMarginRate = x.MinimumMarginRate, OtherCostsMinor = x.OtherCostsMinor, AttributesJson = JsonSerializer.Serialize(x.Attributes ?? new Dictionary<string,string>()) };
     private static void Apply(Product p, ProductInput x) { var replacement = FromInput(x); p.Sku = replacement.Sku; p.NormalizedSku = Normalize(x.Sku); p.Name = replacement.Name; p.Family = replacement.Family; p.Uom = replacement.Uom; p.BrandCode = replacement.BrandCode; p.Gtin = replacement.Gtin; p.NetWeight = replacement.NetWeight; p.GrossWeight = replacement.GrossWeight; p.Length = replacement.Length; p.Width = replacement.Width; p.Height = replacement.Height; p.CountryOfOrigin = replacement.CountryOfOrigin; p.WarrantyMonths = replacement.WarrantyMonths; p.ReturnPolicy = replacement.ReturnPolicy; p.ContactEmail = replacement.ContactEmail; p.Currency = replacement.Currency; p.CostMinor = replacement.CostMinor; p.SalePriceMinor = replacement.SalePriceMinor; p.SellerFeeRate = replacement.SellerFeeRate; p.VoucherFundingMinor = replacement.VoucherFundingMinor; p.AttributesJson = replacement.AttributesJson; p.MinimumMarginRate = replacement.MinimumMarginRate; p.OtherCostsMinor = replacement.OtherCostsMinor; }
     private static ProductDto ToDto(Product x) => new(x.Id, x.LegalEntityId, x.Sku, x.Name, x.Family, x.Uom, x.BrandCode, x.Status, x.Version, x.Gtin, x.NetWeight, x.GrossWeight, x.Length, x.Width, x.Height, x.CountryOfOrigin, x.WarrantyMonths, x.ReturnPolicy, x.ContactEmail, x.Currency, x.CostMinor, x.SalePriceMinor, x.SellerFeeRate, x.VoucherFundingMinor, CatalogSchema.ReadAttributes(x.AttributesJson), x.MinimumMarginRate, x.OtherCostsMinor);
@@ -300,7 +315,7 @@ public sealed class PimService(PimDbContext db, ICurrentActor actor)
         if (p.MinimumMarginRate is < 0 or > 1 || p.OtherCostsMinor < 0) errors.Add("Invalid margin policy or variable costs.");
         if (p.SalePriceMinor.HasValue && p.CostMinor.HasValue && p.SellerFeeRate.HasValue && p.MinimumMarginRate.HasValue && p.OtherCostsMinor.HasValue) { decimal net = (decimal)p.SalePriceMinor.Value - (p.VoucherFundingMinor ?? 0); decimal contribution = net - decimal.Round(net * p.SellerFeeRate.Value, 0, MidpointRounding.AwayFromZero) - p.CostMinor.Value - p.OtherCostsMinor.Value; if (net <= 0 || contribution / net < p.MinimumMarginRate.Value) errors.Add("Margin is below the confirmed minimum."); }
         if (p.CostMinor < 0 || p.SalePriceMinor < 0 || p.VoucherFundingMinor < 0) errors.Add("Money cannot be negative.");
-        if (export) { if (p.CostMinor is null || p.SalePriceMinor is null || p.SellerFeeRate is null || p.VoucherFundingMinor is null || string.IsNullOrWhiteSpace(p.Currency) || p.MinimumMarginRate is null || p.OtherCostsMinor is null) errors.Add("Thiếu dữ liệu giá: cần xác nhận tiền tệ, giá vốn, giá bán, phí, voucher, chi phí khác và biên tối thiểu."); if (string.IsNullOrWhiteSpace(p.Gtin)) errors.Add("GTIN is required for export."); if (!p.NetWeight.HasValue || !p.GrossWeight.HasValue || !p.Length.HasValue || !p.Width.HasValue || !p.Height.HasValue) errors.Add("Package measurements are required for export."); if (string.IsNullOrWhiteSpace(p.CountryOfOrigin) || string.IsNullOrWhiteSpace(p.ReturnPolicy) || string.IsNullOrWhiteSpace(p.ContactEmail)) errors.Add("Compliance origin, return policy and contact are required for export."); if (!p.Assets.Any(x => x.IsMain && x.Content is { Length: > 0 } && !x.RightsRevoked && (x.RightsEffectiveUntil is null || x.RightsEffectiveUntil > DateTimeOffset.UtcNow))) errors.Add("Cần file ảnh đại diện thực tế còn quyền sử dụng; metadata/placeholder chưa đủ để xuất."); }
+        if (export) { if (p.CostMinor is null || p.SalePriceMinor is null || p.SellerFeeRate is null || p.VoucherFundingMinor is null || string.IsNullOrWhiteSpace(p.Currency) || p.MinimumMarginRate is null || p.OtherCostsMinor is null) errors.Add("Thiếu dữ liệu giá: cần xác nhận tiền tệ, giá vốn, giá bán, phí, voucher, chi phí khác và biên tối thiểu."); if (string.IsNullOrWhiteSpace(p.Gtin)) errors.Add("GTIN is required for export."); if (!p.NetWeight.HasValue || !p.GrossWeight.HasValue || !p.Length.HasValue || !p.Width.HasValue || !p.Height.HasValue) errors.Add("Package measurements are required for export."); if (string.IsNullOrWhiteSpace(p.CountryOfOrigin) || string.IsNullOrWhiteSpace(p.ReturnPolicy) || string.IsNullOrWhiteSpace(p.ContactEmail)) errors.Add("Compliance origin, return policy and contact are required for export."); if (!p.Assets.Any(x => x.IsMain && x.Content is { Length: > 0 } && ImageValidation.IsValid(x.Content) && !x.RightsRevoked && (x.RightsEffectiveUntil is null || x.RightsEffectiveUntil > DateTimeOffset.UtcNow))) errors.Add("Cần file ảnh đại diện thực tế còn quyền sử dụng; metadata/placeholder chưa đủ để xuất."); }
         return errors;
     }
     private static bool ValidGtin(string value) { if (!System.Text.RegularExpressions.Regex.IsMatch(value, "^(?:\\d{8}|\\d{12,14})$")) return false; var digits = value.Select(c => c - '0').ToArray(); var expected = digits[^1]; var total = digits[..^1].Reverse().Select((d, i) => d * (i % 2 == 0 ? 3 : 1)).Sum(); return (10 - total % 10) % 10 == expected; }

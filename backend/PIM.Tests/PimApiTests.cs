@@ -38,10 +38,74 @@ public sealed class PimApiTests
          using var form = new MultipartFormDataContent();
          form.Add(new StringContent("DEMO-ENTITY"), "legalEntityId"); form.Add(new StringContent(id), "productId");
          form.Add(new StringContent(code), "code"); form.Add(new StringContent("Main image"), "label"); form.Add(new StringContent("true"), "isMain");
-         form.Add(new ByteArrayContent(Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0x8AAAAASUVORK5CYII=")), "file", "test.png");
+        form.Add(new ByteArrayContent(Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==")), "file", "test.png");
          await AssertSuccess(await client.PostAsync("/api/pim/assets/upload", form));
      }
-     static object Product(string sku, bool priced = false) => new { legalEntityId = "DEMO-ENTITY", sku, name = "Test Product", family = "Footwear", uom = "EA", brandCode = "test", gtin = "0194253847625", netWeight = .2m, grossWeight = .3m, length = 10m, width = 5m, height = 3m, countryOfOrigin = "Vietnam", returnPolicy = "30-day return", contactEmail = "support@test.local", currency = priced ? "VND" : null, costMinor = priced ? (long?)10000L : null, salePriceMinor = priced ? (long?)20000L : null, sellerFeeRate = priced ? (decimal?).1m : null, voucherFundingMinor = priced ? (long?)0L : null, minimumMarginRate = priced ? (decimal?)0m : null, otherCostsMinor = priced ? (long?)0L : null };
+    static object Product(string sku, bool priced = false) => new { legalEntityId = "DEMO-ENTITY", sku, name = "Test Product", family = "Footwear", uom = "EA", brandCode = "test", gtin = TestGtin(sku), netWeight = .2m, grossWeight = .3m, length = 10m, width = 5m, height = 3m, countryOfOrigin = "Vietnam", returnPolicy = "30-day return", contactEmail = "support@test.local", currency = priced ? "VND" : null, costMinor = priced ? (long?)10000L : null, salePriceMinor = priced ? (long?)20000L : null, sellerFeeRate = priced ? (decimal?).1m : null, voucherFundingMinor = priced ? (long?)0L : null, minimumMarginRate = priced ? (decimal?)0m : null, otherCostsMinor = priced ? (long?)0L : null };
+
+    static string TestGtin(string sku) {
+        var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(sku.Trim().ToUpperInvariant()));
+        var digits = string.Concat(hash.Take(12).Select(x => (char)('0' + x % 10)));
+        var sum = digits.Reverse().Select((x, i) => (x - '0') * (i % 2 == 0 ? 3 : 1)).Sum();
+        return digits + ((10 - sum % 10) % 10);
+    }
+
+    [Fact]
+    public async Task Barcode_conflicts_are_rejected_on_create_and_update()
+    {
+        await using var factory = new PimFactory(); using var client = Client(factory); await Login(client, "admin");
+        var first = await Post(client, "/api/pim/products", Product("BARCODE-A"), "barcode-a"); await AssertSuccess(first);
+        var duplicate = JsonSerializer.SerializeToNode(Product("BARCODE-B"))!; duplicate["gtin"] = TestGtin("BARCODE-A");
+        Assert.Equal(HttpStatusCode.Conflict, (await Post(client, "/api/pim/products", duplicate, "barcode-duplicate")).StatusCode);
+        var second = await Post(client, "/api/pim/products", Product("BARCODE-B"), "barcode-b"); await AssertSuccess(second);
+        var product = System.Text.Json.Nodes.JsonNode.Parse(await second.Content.ReadAsStringAsync())!;
+        var id = product["id"]!.GetValue<string>(); product["gtin"] = TestGtin("BARCODE-A");
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PatchAsJsonAsync("/api/pim/products/" + id, new { product, expectedVersion = 1, reason = "Duplicate barcode" })).StatusCode);
+        var unchanged = await client.GetFromJsonAsync<JsonElement>("/api/pim/products/" + id);
+        Assert.Equal(TestGtin("BARCODE-B"), unchanged.GetProperty("gtin").GetString());
+    }
+
+    [Fact]
+    public async Task Backdated_mapping_cannot_overlap_a_future_mapping()
+    {
+        await using var factory = new PimFactory(); using var client = Client(factory); await Login(client, "editor");
+        var products = await client.GetFromJsonAsync<JsonElement>("/api/pim/products?legalEntityId=DEMO-ENTITY");
+        var productId = products[0].GetProperty("id").GetString();
+        object Mapping(DateTimeOffset date) => new { legalEntityId = "DEMO-ENTITY", shopId = "SHOP-DEMO", productId, channel = "TIKTOK", listingId = "OVERLAP", variantId = "ONE", effectiveAt = date, uom = "EA" };
+        var future = DateTimeOffset.UtcNow.AddDays(2);
+        await AssertSuccess(await Post(client, "/api/pim/mappings", Mapping(future), "future-mapping"));
+        Assert.Equal(HttpStatusCode.Conflict, (await Post(client, "/api/pim/mappings", Mapping(future.AddDays(-1)), "backdated-mapping")).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await Post(client, "/api/pim/mappings", Mapping(future.AddDays(1)), "later-mapping")).StatusCode);
+        var maps = await client.GetFromJsonAsync<JsonElement>("/api/pim/mappings?legalEntityId=DEMO-ENTITY&shopId=SHOP-DEMO");
+        Assert.Single(maps.EnumerateArray(), x => x.GetProperty("listingId").GetString() == "OVERLAP");
+    }
+
+    [Theory]
+    [InlineData("iVBORw0KGgo=")]
+    [InlineData("/9j/")]
+    [InlineData("UklGRgAAAABXRUJQ")]
+    public async Task Broken_image_uploads_are_rejected(string payload)
+    {
+        await using var factory = new PimFactory(); using var client = Client(factory); await Login(client, "editor");
+        using var form = new MultipartFormDataContent();
+        form.Add(new StringContent("DEMO-ENTITY"), "legalEntityId"); form.Add(new StringContent("broken-image"), "code");
+        form.Add(new StringContent("Broken"), "label"); form.Add(new ByteArrayContent(Convert.FromBase64String(payload)), "file", "broken.png");
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsync("/api/pim/assets/upload", form)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Existing_broken_main_image_cannot_pass_review()
+    {
+        await using var factory = new PimFactory(); using var client = Client(factory); await Login(client, "admin");
+        var response = await Post(client, "/api/pim/products", Product("BROKEN-LEGACY", true), "legacy-image-product"); await AssertSuccess(response);
+        var id = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+        using (var scope = factory.Services.CreateScope()) {
+            var db = scope.ServiceProvider.GetRequiredService<PimDbContext>();
+            db.MediaAssets.Add(new PIM.Domain.MediaAsset { Id = Guid.NewGuid(), LegalEntityId = "DEMO-ENTITY", ProductId = id, Code = "broken-legacy-main", Label = "Broken", IsMain = true, MimeType = "image/png", Content = Convert.FromBase64String("iVBORw0KGgo="), SizeBytes = 8 });
+            await db.SaveChangesAsync();
+        }
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await Post(client, $"/api/pim/products/{id}/submit-review", new { expectedVersion = 1 }, "broken-review")).StatusCode);
+    }
 
     [Fact]
     public async Task Authentication_scope_and_idempotency_are_enforced()
@@ -120,7 +184,7 @@ public sealed class PimApiTests
     {
         await using var factory=new PimFactory();using var client=Client(factory);await Login(client,"editor");
         var created=await Post(client,"/api/pim/products",Product("MEDIA-1"),"media-product");await AssertSuccess(created);var id=(await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString()!;
-        var bytes=Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0x8AAAAASUVORK5CYII=");
+        var bytes=Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==");
         using var form=new MultipartFormDataContent();form.Add(new StringContent("DEMO-ENTITY"),"legalEntityId");form.Add(new StringContent(id),"productId");form.Add(new StringContent("media-test"),"code");form.Add(new StringContent("Test image"),"label");form.Add(new StringContent("true"),"isMain");form.Add(new ByteArrayContent(bytes),"file","test.png");
         var uploaded=await client.PostAsync("/api/pim/assets/upload",form);await AssertSuccess(uploaded);var asset=await uploaded.Content.ReadFromJsonAsync<JsonElement>();var assetId=asset.GetProperty("id").GetString();
         Assert.Equal(bytes,await client.GetByteArrayAsync("/api/pim/assets/"+assetId+"/content"));

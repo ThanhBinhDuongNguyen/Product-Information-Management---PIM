@@ -3,6 +3,8 @@
   <ItemGroup>
     <ProjectReference Include="..\PIM.Domain\PIM.Domain.csproj" />
     <ProjectReference Include="..\PIM.Application\PIM.Application.csproj" />
+    <PackageReference Include="SkiaSharp" Version="3.119.4" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="3.119.4" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.15" />
   </ItemGroup>
 </Project>
