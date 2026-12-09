@@ -21,6 +21,13 @@ export type Product = {
   warrantyMonths?: number;
   returnPolicy?: string;
   contactEmail?: string;
+  minimumMarginRate?: number | null;
+  otherCostsMinor?: number | null;
+  currency?: string | null;
+  costMinor?: number | null;
+  salePriceMinor?: number | null;
+  voucherFundingMinor?: number | null;
+  attributes?: Record<string,string>;
   version?: number;
 };
 

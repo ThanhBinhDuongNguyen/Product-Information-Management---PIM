@@ -5,6 +5,7 @@ namespace PIM.Infrastructure;
 
 public sealed class PimDbContext(DbContextOptions<PimDbContext> options) : DbContext(options)
 {
+    public DbSet<CatalogFamily> CatalogFamilies => Set<CatalogFamily>();
     public DbSet<Product> Products => Set<Product>();
     public DbSet<ProductVersion> ProductVersions => Set<ProductVersion>();
     public DbSet<MediaAsset> MediaAssets => Set<MediaAsset>();
@@ -23,10 +24,18 @@ public sealed class PimDbContext(DbContextOptions<PimDbContext> options) : DbCon
 
     protected override void OnModelCreating(ModelBuilder b)
     {
-        b.Entity<Product>(e =>
+        b.Entity<CatalogFamily>(e => { e.HasKey(x => x.Id); e.HasIndex(x => new { x.LegalEntityId, x.Code }).IsUnique(); });
+        b.Entity<Product>().Property(x => x.Version).IsConcurrencyToken();
+         b.Entity<MediaAsset>().Property(x => x.Version).IsConcurrencyToken();
+         b.Entity<CatalogFamily>().Property(x => x.Version).IsConcurrencyToken();
+         b.Entity<ChannelMapping>().Property(x => x.Version).IsConcurrencyToken();
+         b.Entity<ExceptionCase>().Property(x => x.Version).IsConcurrencyToken();
+         b.Entity<SourceAuthority>().Property(x => x.Version).IsConcurrencyToken();
+         b.Entity<Product>(e =>
         {
             e.HasKey(x => x.Id); e.HasIndex(x => new { x.LegalEntityId, x.NormalizedSku }).IsUnique();
             e.Property(x => x.Status).HasConversion<string>();
+            e.Property(x => x.AttributesJson).HasDefaultValue("{}");
             e.HasMany(x => x.Versions).WithOne().HasForeignKey(x => x.ProductId).OnDelete(DeleteBehavior.Cascade);
             e.HasMany(x => x.Assets).WithOne().HasForeignKey(x => x.ProductId).OnDelete(DeleteBehavior.SetNull);
         });
@@ -47,6 +56,6 @@ public sealed class PimDbContext(DbContextOptions<PimDbContext> options) : DbCon
         b.Entity<AuditLog>().HasKey(x => x.Id);
         b.Entity<IdempotencyRecord>(e => { e.HasKey(x => x.Id); e.HasIndex(x => new { x.Scope, x.Key }).IsUnique(); });
         b.Entity<OutboxMessage>().HasKey(x => x.Id);
-        b.Entity<SourceAuthority>(e => { e.HasKey(x => x.Id); e.Property(x => x.Mode).HasConversion<string>(); e.HasIndex(x => new { x.LegalEntityId, x.ShopId }).IsUnique(); });
+        b.Entity<SourceAuthority>(e => { e.HasKey(x => x.Id); e.Property(x => x.Mode).HasConversion<string>(); e.Property(x => x.PendingMode).HasConversion<string>(); e.HasIndex(x => new { x.LegalEntityId, x.ShopId }).IsUnique(); });
     }
 }

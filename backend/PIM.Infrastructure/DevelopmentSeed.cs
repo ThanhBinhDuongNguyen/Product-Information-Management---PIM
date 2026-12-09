@@ -10,7 +10,17 @@ public static class DevelopmentSeed
     public static async Task InitializeAsync(IServiceProvider services, CancellationToken ct = default)
     {
         var db = services.GetRequiredService<PimDbContext>();
-        await db.Database.MigrateAsync(ct);
+        // Keep a consistent local backup before applying additive schema changes.
+         var settings = new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder(db.Database.GetConnectionString());
+         if (!string.IsNullOrEmpty(settings.DataSource) && settings.DataSource != ":memory:" && File.Exists(settings.DataSource) && (await db.Database.GetPendingMigrationsAsync(ct)).Any()) {
+             var directory = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(settings.DataSource))!, ".backups");
+             Directory.CreateDirectory(directory);
+             var backupPath = Path.Combine(directory, Path.GetFileNameWithoutExtension(settings.DataSource) + "-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N")[..8] + ".db");
+             await using var source = new Microsoft.Data.Sqlite.SqliteConnection(settings.ConnectionString);
+             await using var backup = new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder { DataSource = backupPath }.ConnectionString);
+             await source.OpenAsync(ct); await backup.OpenAsync(ct); source.BackupDatabase(backup);
+         }
+         await db.Database.MigrateAsync(ct);
         if (await db.Products.AnyAsync(ct)) return;
         const string legal = "DEMO-ENTITY"; const string shop = "SHOP-DEMO";
         var product = new Product { Id = Guid.Parse("98fb597c-ee72-4709-a7fd-6a0d0934e242"), LegalEntityId = legal, Sku = "Bluetooth Speaker S400_23", NormalizedSku = "BLUETOOTHSPEAKERS40023", Name = "Bluetooth Speaker S400", Family = "Consumer Electronics", Uom = "EA", BrandCode = "techtrend", Status = ProductStatus.Enriched, Version = 2, Gtin = "0194253847625", NetWeight = .82m, GrossWeight = 1.1m, Length = 24, Width = 11, Height = 9, CountryOfOrigin = "Vietnam", ReturnPolicy = "30-day return", ContactEmail = "support@nexus.local", LegacyPriceRaw = "cost=34.5,salePrice=69.9,currency/scale unknown" };

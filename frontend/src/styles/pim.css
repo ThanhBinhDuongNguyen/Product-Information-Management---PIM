@@ -1,4 +1,4 @@
-.pim-shell { display: flex; min-height: 100dvh; }
+.pim-shell { --pim-control-padding: 10px; --pim-control-gap: 10px; display: flex; min-height: 100dvh; }
 .pim-sidebar { position: sticky; top: 0; display: flex; flex-direction: column; width: var(--sidebar-width); flex: 0 0 var(--sidebar-width); height: 100dvh; background: var(--nav); color: white; }
 .pim-shell.is-collapsed .pim-sidebar { width: var(--sidebar-collapsed); flex-basis: var(--sidebar-collapsed); }
 .pim-navigation { flex: 1; min-height: 0; overflow-y: auto; padding: 1rem .75rem; }
@@ -22,8 +22,8 @@
 .pim-content code { overflow-wrap: anywhere; }
 .pim-content h1 { font-size: clamp(1.5rem, 2vw, 1.75rem); color: var(--ink); font-weight: 650; }
 .pim-content :is(h2,h3) { font-weight: 600; }
-.pim-content .pim-actions { min-height: 64px; height: auto; flex-wrap: wrap; padding-block: .75rem; background: var(--surface); }
-.pim-content :is(input:not([type=checkbox]):not([type=radio]),select,textarea) { min-height: 40px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); padding: .5rem .75rem; font-size: 14px; color: var(--ink); }
+.pim-content .pim-actions { display: flex; align-items: center; gap: var(--pim-control-gap); min-height: 64px; height: auto; flex-wrap: wrap; padding-block: .75rem; background: var(--surface); }
+.pim-content :is(input:not([type=checkbox]):not([type=radio]),select,textarea) { min-height: 40px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); padding: var(--pim-control-padding); font-size: 14px; color: var(--ink); }
 .pim-content :is(input,select,textarea):hover { border-color: #94a3b8; }
 .pim-content input[type=checkbox] { width: 16px; height: 16px; }
 .pim-content button.rounded-md { min-height: 40px; border-radius: var(--radius-md); }
@@ -54,7 +54,7 @@
 .pim-summary-value { color: var(--brand); font-weight: 700; }
 .pim-summary-divider { width: 1px; height: 1rem; margin-inline: .35rem; background: var(--line); }
 .pim-page-header__actions, .pim-toolbar-controls { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; }
-.pim-primary-button, .pim-secondary-button { display: inline-flex; align-items: center; justify-content: center; gap: .45rem; min-height: 40px; padding: .55rem .9rem; border-radius: var(--radius-md); font-size: .8125rem; font-weight: 650; }
+.pim-primary-button, .pim-secondary-button { display: inline-flex; align-items: center; justify-content: center; gap: .45rem; min-height: 40px; padding: var(--pim-control-padding); border-radius: var(--radius-md); font-size: .8125rem; font-weight: 650; }
 .pim-primary-button { border: 1px solid var(--brand); background: var(--brand); color: #fff; }
 .pim-primary-button:hover { background: var(--brand-hover); }
 .pim-secondary-button { border: 1px solid var(--line); background: var(--surface); color: var(--brand); }
@@ -147,7 +147,7 @@
   .pim-topbar p { font-size: 12px; }
   .pim-topbar p span { padding-inline: .15rem; }
   .pim-content :is(.px-6,.px-5) { padding-inline: .875rem; }
-  .pim-content .pim-actions { gap: .5rem; }
+  .pim-content .pim-actions { gap: var(--pim-control-gap); }
   .pim-content .pim-context { padding: .875rem; }
   .pim-content .flex:has(> .h-44), .pim-content .flex:has(> .h-36) { flex-direction: column; }
   .pim-content .flex:has(> .shrink-0), .pim-content .flex:has(> .w-44) { flex-wrap: wrap; }
@@ -172,4 +172,49 @@
   .pim-content .pim-workspace main .flex.items-start.justify-between > :last-child { width: 100%; }
   .pim-content .pim-workspace main .flex.items-start.justify-between > :last-child > * { max-width: 100%; }
   .pim-content .pim-workspace main .grid.grid-cols-\[2fr_1fr_1fr_2fr\] { min-width: 620px; }
+}
+
+/* Operational PIM screens share the existing Nexus tokens. */
+.pim-session { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.75rem; padding:.75rem 1.5rem; border-bottom:1px solid var(--line); background:var(--surface); font-size:12px; color:var(--muted); }
+.pim-session form { display:flex; flex-wrap:wrap; gap:var(--pim-control-gap); }
+.pim-core-panel { margin:1.5rem; padding:1.5rem; min-width:0; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-lg); }
+.pim-core-heading { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:1rem; margin-bottom:1rem; }
+.pim-core-tabs { display:flex; flex-wrap:wrap; gap:.4rem; border-bottom:1px solid var(--line); padding-bottom:.75rem; margin-bottom:1.25rem; }
+.pim-core-tabs button { padding:.6rem .85rem; border-radius:var(--radius-md); color:var(--muted); }
+.pim-core-tabs button[aria-pressed=true] { background:var(--brand-soft); color:var(--brand); }
+.pim-core-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1rem; }
+.pim-core-field { display:flex; flex-direction:column; gap:.35rem; font-size:13px; min-width:0; color:var(--muted); }
+.pim-core-field :is(input,textarea,select) { width:100%; min-width:0; }
+.pim-core-form { display:flex; flex-direction:column; gap:1rem; }
+.pim-core-form > button { align-self:flex-start; }
+.pim-notice { margin:1rem 0; padding:.9rem 1rem; background:var(--brand-soft); border-radius:var(--radius-md); color:var(--muted); font-size:13px; line-height:1.7; overflow-wrap:anywhere; }
+.pim-error { margin:.75rem 0; border:1px solid #f2c7c1; background:#fff3f0; padding:.8rem; color:#973c2c; border-radius:var(--radius-md); overflow-wrap:anywhere; }
+.pim-core-table { max-width:100%; overflow:auto; margin:1rem 0; }
+.pim-core-table :is(th,td) { padding:.8rem 1rem; border-bottom:1px solid var(--line); text-align:left; max-width:360px; overflow-wrap:anywhere; }
+.pim-link { color:var(--brand); text-decoration:underline; text-underline-offset:3px; }
+.pim-media-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(160px,1fr)); gap:1rem; margin:1rem 0; }
+.pim-media-grid > button { display:flex; flex-direction:column; text-align:left; gap:.5rem; border:1px solid var(--line); padding:.75rem; border-radius:var(--radius-md); min-width:0; overflow-wrap:anywhere; }
+.pim-media-grid button > span { display:grid; place-items:center; height:130px; width:100%; background:var(--canvas); font-size:12px; }
+.pim-media-grid img { width:100%; height:130px; object-fit:contain; }
+.pim-media-grid small { color:var(--muted); }
+.pim-core-dialog { position:fixed; inset:0; margin:auto; width:min(920px,calc(100vw - 24px)); max-height:calc(100dvh - 32px); border:1px solid var(--line); border-radius:var(--radius-lg); padding:0; background:var(--surface); color:var(--ink); overflow:hidden; box-shadow:0 20px 80px #132d4766; }
+.pim-core-dialog[open] { display:flex; flex-direction:column; }
+.pim-core-dialog::backdrop { background:#0c203b99; }
+.pim-core-dialog-heading { flex-shrink:0; display:flex; justify-content:space-between; align-items:center; gap:1rem; padding:1rem 1.25rem; border-bottom:1px solid var(--line); }
+.pim-core-dialog-heading button { min-width:40px; min-height:40px; font-size:24px; }
+.pim-core-dialog-body { overflow:auto; padding:1.25rem; }
+.pim-rule { border:1px solid var(--line); padding:1rem; border-radius:var(--radius-md); }
+.pim-rule legend { color:var(--brand); font-weight:600; }
+.pim-rule button { margin-top:.75rem; }
+.pim-report-cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:1rem; margin:1rem 0; }
+.pim-report-cards article { border:1px solid var(--line); padding:1rem; border-radius:var(--radius-md); }
+.pim-report-cards strong { display:block; margin-top:.5rem; font-size:26px; color:var(--brand); }
+.pim-shell button:disabled { opacity:.5; cursor:not-allowed; }
+.pim-core-dialog :is(input:not([type=checkbox]),select,textarea) { min-height:40px; border:1px solid var(--line); border-radius:var(--radius-md); padding:var(--pim-control-padding); background:var(--surface); color:var(--ink); }
+@media(max-width:700px) {
+ .pim-core-panel { margin:.75rem; padding:1rem; }
+ .pim-core-fields { grid-template-columns:1fr; }
+ .pim-session { padding:.75rem; }
+ .pim-core-dialog { max-height:calc(100dvh - 16px); }
+ .pim-core-dialog-body { padding:1rem; }
 }

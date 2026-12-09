@@ -6,7 +6,7 @@ export type PIMException = { id: string; productId: string; owner: string; dueAt
 export type ExportJob = { id: string; channel: string; shop: string; productId: string; status: "EXPORTED" | "BLOCKED"; evidence: string; createdAt: string };
 export type FieldOwner = { id: string; field: string; ownerRole: string; allowedRoles: string[]; sourceSystems: string[] };
 export type AuditLog = { id: string; productId: string; author: string; occurredAt: string; version: number; modified: string[]; reason: string };
-export type AssetRecord = { id: string; code: string; label: string; productId?: string; mimeType?: string; sizeBytes?: number; checksum?: string; isMain?: boolean; rightsRevoked?: boolean; createdAt?: string; updatedAt?: string };
+export type AssetRecord = { id: string; code: string; label: string; productId?: string; mimeType?: string; sizeBytes?: number; checksum?: string; isMain?: boolean; rightsRevoked?: boolean; rightsEffectiveUntil?: string; createdAt?: string; updatedAt?: string };
 export type BrandRecord = { id: string; code: string; label: string; description?: string; website?: string; foundedYear?: number };
 
 const list = <T>(path: string) => http.get<T[]>(path).then(response => response.data);

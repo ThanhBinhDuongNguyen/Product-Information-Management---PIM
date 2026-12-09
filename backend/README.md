@@ -1,6 +1,6 @@
 # PIM .NET backend
 
-Backend ASP.NET Core 8 cho Product Information Management. Database SQLite, migration EF Core và seed chỉ chạy trong `Development`/test.
+Backend ASP.NET Core 10 cho Product Information Management. Database SQLite, migration EF Core; seed UI bổ sung chỉ chạy trong Development khi bật DemoData. Migration có backup trước khi nâng DB sẵn có.
 
 ## Chạy local
 

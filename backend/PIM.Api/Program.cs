@@ -99,5 +99,7 @@ app.MapGet("/health", async (PimDbContext db, CancellationToken ct) =>
     await db.Database.CanConnectAsync(ct) ? Results.Ok(new { status = "ok" }) : Results.StatusCode(503))
     .AllowAnonymous();
 using (var scope = app.Services.CreateScope()) await DevelopmentSeed.InitializeAsync(scope.ServiceProvider);
+if (app.Environment.IsDevelopment() && builder.Configuration.GetValue<bool>("DemoData:Enabled"))
+    using (var demoScope = app.Services.CreateScope()) await UiDemoSeed.InitializeAsync(demoScope.ServiceProvider.GetRequiredService<PimDbContext>());
 app.Run();
 public partial class Program { }

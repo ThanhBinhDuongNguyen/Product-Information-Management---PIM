@@ -8,6 +8,16 @@ public enum ExceptionStatus { Open, WaitingExternal, PendingApproval, Closed, Ig
 public enum ExportStatus { Previewed, Blocked, Exported, PublishedExternal, Withdrawn }
 public enum SourceMode { Standalone, Connected, Frozen }
 
+public sealed class CatalogFamily
+{
+    public Guid Id { get; set; }
+    public string LegalEntityId { get; set; } = "";
+    public string Code { get; set; } = "";
+    public string Label { get; set; } = "";
+    public string RulesJson { get; set; } = "[]";
+    public int Version { get; set; } = 1;
+}
+
 public sealed class Product
 {
     public Guid Id { get; set; }
@@ -36,6 +46,9 @@ public sealed class Product
     public long? SalePriceMinor { get; set; }
     public decimal? SellerFeeRate { get; set; }
     public long? VoucherFundingMinor { get; set; }
+    public decimal? MinimumMarginRate { get; set; }
+    public long? OtherCostsMinor { get; set; }
+    public string AttributesJson { get; set; } = "{}";
     public string? LegacyPriceRaw { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
@@ -66,6 +79,9 @@ public sealed class MediaAsset
     public string Checksum { get; set; } = "";
     public bool IsMain { get; set; }
     public bool RightsRevoked { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore] public byte[]? Content { get; set; }
+    public string? FileName { get; set; }
+    public int Version { get; set; } = 1;
     public DateTimeOffset? RightsEffectiveUntil { get; set; }
 }
 
@@ -148,6 +164,9 @@ public sealed class ExceptionCase
     public Guid Id { get; set; }
     public string LegalEntityId { get; set; } = "";
     public Guid? ProductId { get; set; }
+    public string? Owner { get; set; }
+    public DateTimeOffset? DueAt { get; set; }
+    public string? Action { get; set; }
     public string OwnerRole { get; set; } = "";
     public string ReasonCode { get; set; } = "";
     public string Evidence { get; set; } = "";
@@ -158,6 +177,7 @@ public sealed class ExceptionCase
 
 public sealed class ExportAttempt
 {
+    public string? CsvContent { get; set; }
     public Guid Id { get; set; }
     public string LegalEntityId { get; set; } = "";
     public string ShopId { get; set; } = "";
@@ -205,6 +225,8 @@ public sealed class OutboxMessage
 
 public sealed class SourceAuthority
 {
+    public SourceMode? PendingMode { get; set; }
+    public string? RequestedBy { get; set; }
     public Guid Id { get; set; }
     public string LegalEntityId { get; set; } = "";
     public string ShopId { get; set; } = "";
