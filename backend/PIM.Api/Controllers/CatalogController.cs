@@ -44,9 +44,7 @@ public sealed class CatalogController(PimService service, PimDbContext db, ICurr
         await service.RequireWriterAsync(input.LegalEntityId, "SHOP-DEMO", ct);
         if (input.File.Length is <= 0 or > 5_000_000) throw new ArgumentException("Ảnh cần nhỏ hơn 5 MB.");
         using var buffer = new MemoryStream(); await input.File.CopyToAsync(buffer, ct); var bytes = buffer.ToArray();
-        var mime = bytes.Length >= 8 && bytes.Take(8).SequenceEqual(new byte[]{137,80,78,71,13,10,26,10}) ? "image/png"
-            : bytes.Length >= 3 && bytes[0] == 255 && bytes[1] == 216 && bytes[2] == 255 ? "image/jpeg"
-            : bytes.Length >= 12 && System.Text.Encoding.ASCII.GetString(bytes,0,4) == "RIFF" && System.Text.Encoding.ASCII.GetString(bytes,8,4) == "WEBP" ? "image/webp" : null;
+        var mime = ImageValidation.MimeType(bytes);
         if (mime is null) throw new ArgumentException("Chỉ nhận ảnh PNG, JPEG hoặc WebP hợp lệ.");
         await service.ValidateAssetAsync(input.LegalEntityId, input.ProductId, input.Code, input.Label, mime, bytes.Length, ct);
         var asset = new MediaAsset { Id = Guid.NewGuid(), LegalEntityId = input.LegalEntityId, ProductId = input.ProductId, Code = input.Code.Trim(), Label = input.Label.Trim(), MimeType = mime, SizeBytes = bytes.Length, Checksum = Convert.ToHexString(SHA256.HashData(bytes)), IsMain = input.IsMain, Content = bytes, FileName = Path.GetFileName(input.File.FileName) };
