@@ -7,16 +7,42 @@ const demoBase = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001";
 export const http = axios.create({ baseURL: pimMode === "api" ? apiBase : demoBase, withCredentials: pimMode === "api", headers: { "Content-Type": "application/json" } });
 let csrfToken: string | undefined;
 let login: Promise<void> | undefined;
+let settings: Promise<{ demoLogin: boolean }> | undefined;
 const key = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
+const authHeaders = { "X-Pim-Login": "1" };
 
-export async function loginAs(username: string) {
-  const response = await http.post("/auth/login", { username, password: process.env.NEXT_PUBLIC_PIM_DEMO_PASSWORD ?? "PimDemo!2026" }, { headers: { "X-Pim-Login": "1" } });
-  csrfToken = response.data.csrfToken; login = Promise.resolve();
+export function authSettings() {
+  settings ??= http.get<{ demoLogin: boolean }>("/auth/settings", { headers: authHeaders })
+    .then(response => response.data).catch(error => { settings = undefined; throw error; });
+  return settings;
+}
+
+export async function loginWithPassword({ username, password }: { username: string; password: string }) {
+  const response = await http.post("/auth/login", { username, password }, { headers: authHeaders });
+  csrfToken = response.data.csrfToken;
+}
+
+export function loginAs(username: string) {
+  return loginWithPassword({ username, password: "PimDemo!2026" });
+}
+
+export async function logout() {
+  await http.post("/auth/logout");
+  csrfToken = undefined;
+  login = undefined;
 }
 
 async function authenticate() {
   if (pimMode !== "api" || csrfToken) return;
-  login ??= http.post("/auth/login", { username: process.env.NEXT_PUBLIC_PIM_DEMO_USER ?? "editor", password: process.env.NEXT_PUBLIC_PIM_DEMO_PASSWORD ?? "PimDemo!2026" }, { headers: { "X-Pim-Login": "1" } }).then(response => { csrfToken = response.data.csrfToken; }).catch(error => { login = undefined; throw error; });
+  login ??= (async () => {
+    try {
+      const response = await http.get("/auth/csrf", { headers: authHeaders });
+      csrfToken = response.data.csrfToken;
+    } catch (error) {
+      if (!axios.isAxiosError(error) || error.response?.status !== 401 || !(await authSettings()).demoLogin) throw error;
+      await loginAs(process.env.NEXT_PUBLIC_PIM_DEMO_USER ?? "editor");
+    }
+  })().finally(() => { login = undefined; });
   await login;
 }
 
@@ -29,8 +55,14 @@ http.interceptors.request.use(async (config: InternalAxiosRequestConfig) => {
   return config;
 });
 
+http.interceptors.response.use(response => response, error => {
+  if (error.response?.status === 401) csrfToken = undefined;
+  return Promise.reject(error);
+});
+
 export function apiError(error: unknown) {
   if (axios.isAxiosError(error)) {
+     if (error.response?.status === 401) return "Tên đăng nhập hoặc mật khẩu không đúng, hoặc phiên đã hết hạn.";
      const body = error.response?.data;
      return body?.detail ?? (body?.errors ? Object.values(body.errors).flat().join(" ") : body?.title) ?? error.message;
    }

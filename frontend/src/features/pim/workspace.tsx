@@ -4,7 +4,7 @@ import { Children, cloneElement, isValidElement, useEffect, useId, useRef, useSt
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { catalog, downloadCsv, downloadText, legal, shop, type Media, type Family, type Rule, type Case, type Audit } from "@/services/catalog.service";
 import { productsService } from "@/services/products.service";
-import { apiError, loginAs } from "@/services/http";
+import { apiError, authSettings, loginAs, loginWithPassword, logout, pimMode } from "@/services/http";
 import type { Product } from "@/features/products/types";
 import { trapDialogFocus } from "@/lib/dialog-focus";
 
@@ -35,9 +35,31 @@ const number = (form: FormData, key: string) => String(form.get(key) ?? "").trim
 const text = (form: FormData, key: string) => String(form.get(key) ?? "").trim();
 const checked = (form: FormData, key: string) => form.get(key) === "on";
 export function SessionBar() {
-  const session = useSession(); const client = useQueryClient();
-  const login = useMutation({ mutationFn: loginAs, onSuccess: () => client.resetQueries() });
-  return <div className="pim-session"><span>{session.data?.username ?? "Đang xác thực"} · {session.data?.roles.join(", ")} · {legal} / {shop}</span>{process.env.NODE_ENV === "development" && <form onSubmit={e => { e.preventDefault(); login.mutate(text(new FormData(e.currentTarget), "user")); }}><select aria-label="Tài khoản local" name="user" defaultValue="editor">{["editor", "approver", "steward", "admin"].map(user => <option key={user}>{user}</option>)}</select><button className="pim-secondary-button" disabled={login.isPending}>Đăng nhập local</button></form>}<ErrorMessage error={session.error || login.error}/></div>;
+  const session = useSession();
+  const client = useQueryClient();
+  const settings = useQuery({ queryKey: ["auth-settings"], queryFn: authSettings, enabled: pimMode === "api" });
+  const resetSession = () => client.resetQueries({ predicate: query => query.queryKey[0] !== "auth-settings" });
+  const login = useMutation({ mutationFn: loginWithPassword, onSuccess: resetSession });
+  const demo = useMutation({ mutationFn: loginAs, onSuccess: resetSession });
+  const signOut = useMutation({ mutationFn: logout, onSuccess: resetSession });
+  if (pimMode !== "api") return null;
+  return <div className="pim-session">
+    {session.data ? <span>{session.data.username} · {session.data.roles.join(", ")} · {legal} / {shop}</span> : null}
+    {settings.data?.demoLogin ? <form onSubmit={event => { event.preventDefault(); demo.mutate(text(new FormData(event.currentTarget), "user")); }}>
+      <select aria-label="Tài khoản local" name="user" defaultValue="editor">{["editor", "approver", "steward", "admin"].map(user => <option key={user}>{user}</option>)}</select>
+      <button className="pim-secondary-button" disabled={demo.isPending}>Đăng nhập local</button>
+    </form> : session.data ? <button className="pim-secondary-button" onClick={() => signOut.mutate()} disabled={signOut.isPending}>Đăng xuất</button> :
+      <form className="pim-core-form" onSubmit={event => {
+        event.preventDefault();
+        const data = new FormData(event.currentTarget);
+        login.mutate({ username: text(data, "username"), password: String(data.get("password") ?? "") });
+      }}>
+        <Field label="Tên đăng nhập"><input name="username" autoComplete="username" required /></Field>
+        <Field label="Mật khẩu"><input name="password" type="password" autoComplete="current-password" required /></Field>
+        <button className="pim-primary-button" disabled={login.isPending}>Đăng nhập</button>
+      </form>}
+    <ErrorMessage error={login.error || demo.error || signOut.error || settings.error}/>
+  </div>;
 }
 function roles(session: ReturnType<typeof useSession>, ...allowed: string[]) { return !!session.data?.roles.some(role => role === "Admin" || allowed.includes(role)); }
 

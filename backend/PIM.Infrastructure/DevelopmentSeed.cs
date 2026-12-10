@@ -7,7 +7,7 @@ namespace PIM.Infrastructure;
 
 public static class DevelopmentSeed
 {
-    public static async Task InitializeAsync(IServiceProvider services, CancellationToken ct = default)
+    public static async Task InitializeAsync(IServiceProvider services, CancellationToken ct = default, bool seedDemo = true)
     {
         var db = services.GetRequiredService<PimDbContext>();
         // Keep a consistent local backup before applying additive schema changes.
@@ -21,7 +21,7 @@ public static class DevelopmentSeed
              await source.OpenAsync(ct); await backup.OpenAsync(ct); source.BackupDatabase(backup);
          }
          await db.Database.MigrateAsync(ct);
-        if (await db.Products.AnyAsync(ct)) return;
+        if (!seedDemo || await db.Products.AnyAsync(ct)) return;
         const string legal = "DEMO-ENTITY"; const string shop = "SHOP-DEMO";
         var product = new Product { Id = Guid.Parse("98fb597c-ee72-4709-a7fd-6a0d0934e242"), LegalEntityId = legal, Sku = "Bluetooth Speaker S400_23", NormalizedSku = "BLUETOOTHSPEAKERS40023", Name = "Bluetooth Speaker S400", Family = "Consumer Electronics", Uom = "EA", BrandCode = "techtrend", Status = ProductStatus.Enriched, Version = 2, Gtin = "0194253847625", NetWeight = .82m, GrossWeight = 1.1m, Length = 24, Width = 11, Height = 9, CountryOfOrigin = "Vietnam", ReturnPolicy = "30-day return", ContactEmail = "support@nexus.local", LegacyPriceRaw = "cost=34.5,salePrice=69.9,currency/scale unknown" };
         db.Products.Add(product);

@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -24,6 +25,7 @@ builder.Services.AddHttpContextAccessor();
 builder.Services.AddDataProtection().SetApplicationName("Commerce.PIM")
     .PersistKeysToFileSystem(Directory.CreateDirectory(builder.Configuration["DataProtection:Path"] ?? Path.Combine(builder.Environment.ContentRootPath, ".data", "keys")));
 builder.Services.AddScoped<ICurrentActor, CurrentActor>();
+builder.Services.AddSingleton(new OperatorAccounts(builder.Configuration));
 builder.Services.AddScoped<PimService>();
 builder.Services.AddDbContext<PimDbContext>(options => options.UseSqlite(builder.Configuration.GetConnectionString("PimDb") ?? "Data Source=pim.db"));
 builder.Services.AddControllers().AddJsonOptions(options => { options.JsonSerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase; options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase)); });
@@ -37,7 +39,25 @@ builder.Services.AddAntiforgery(options =>
     options.Cookie.SameSite = SameSiteMode.Strict;
     options.Cookie.SecurePolicy = secureCookies;
 });
-builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie(options => { options.Cookie.Name = "pim.session"; options.Cookie.HttpOnly = true; options.Cookie.SameSite = SameSiteMode.Strict; options.Cookie.SecurePolicy = secureCookies; options.ExpireTimeSpan = TimeSpan.FromHours(4); options.SlidingExpiration = false; options.Events.OnRedirectToLogin = context => { context.Response.StatusCode = StatusCodes.Status401Unauthorized; return Task.CompletedTask; }; options.Events.OnRedirectToAccessDenied = context => { context.Response.StatusCode = StatusCodes.Status403Forbidden; return Task.CompletedTask; }; });
+builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie(options =>
+{
+    options.Cookie.Name = "pim.session";
+    options.Cookie.HttpOnly = true;
+    options.Cookie.SameSite = SameSiteMode.Strict;
+    options.Cookie.SecurePolicy = secureCookies;
+    options.ExpireTimeSpan = TimeSpan.FromHours(4);
+    options.SlidingExpiration = false;
+    options.Events.OnRedirectToLogin = context => { context.Response.StatusCode = StatusCodes.Status401Unauthorized; return Task.CompletedTask; };
+    options.Events.OnRedirectToAccessDenied = context => { context.Response.StatusCode = StatusCodes.Status403Forbidden; return Task.CompletedTask; };
+    options.Events.OnValidatePrincipal = async context =>
+    {
+        var accounts = context.HttpContext.RequestServices.GetRequiredService<OperatorAccounts>();
+        if (accounts.IsCurrent(context.Principal) ||
+            (builder.Environment.IsDevelopment() && !accounts.HasOperatorSession(context.Principal))) return;
+        context.RejectPrincipal();
+        await context.HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+    };
+});
 builder.Services.AddAuthorization(options => options.FallbackPolicy = new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build());
 var corsOrigins = builder.Configuration.GetSection("Cors:Origins").Get<string[]>()
     ?? (builder.Environment.IsDevelopment() ? ["http://localhost:3212"] : []);
@@ -101,7 +121,21 @@ app.UseAuthorization(); app.MapControllers();
 app.MapGet("/health", async (PimDbContext db, CancellationToken ct) =>
     await db.Database.CanConnectAsync(ct) ? Results.Ok(new { status = "ok" }) : Results.StatusCode(503))
     .AllowAnonymous();
-using (var scope = app.Services.CreateScope()) await DevelopmentSeed.InitializeAsync(scope.ServiceProvider);
+using (var scope = app.Services.CreateScope())
+{
+    await DevelopmentSeed.InitializeAsync(scope.ServiceProvider, seedDemo: app.Environment.IsDevelopment());
+    var db = scope.ServiceProvider.GetRequiredService<PimDbContext>();
+    foreach (var (legalEntity, shop) in app.Services.GetRequiredService<OperatorAccounts>().Scopes)
+    {
+        if (!await db.SourceAuthorities.AnyAsync(item => item.LegalEntityId == legalEntity && item.ShopId == shop))
+            db.SourceAuthorities.Add(new PIM.Domain.SourceAuthority
+            {
+                Id = Guid.NewGuid(), LegalEntityId = legalEntity, ShopId = shop,
+                Mode = PIM.Domain.SourceMode.Standalone, Version = 1, Checkpoint = "operator-config"
+            });
+    }
+    await db.SaveChangesAsync();
+}
 if (app.Environment.IsDevelopment() && builder.Configuration.GetValue<bool>("DemoData:Enabled"))
     using (var demoScope = app.Services.CreateScope()) await UiDemoSeed.InitializeAsync(demoScope.ServiceProvider.GetRequiredService<PimDbContext>());
 app.Run();
