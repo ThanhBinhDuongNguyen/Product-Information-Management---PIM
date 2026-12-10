@@ -528,6 +528,9 @@ namespace PIM.Infrastructure.Persistence.Migrations
                     b.Property<string>("LastError")
                         .HasColumnType("TEXT");
 
+                    b.Property<long>("NextAttemptUtcTicks")
+                        .HasColumnType("INTEGER");
+
                     b.Property<DateTimeOffset>("OccurredAt")
                         .HasColumnType("TEXT");
 

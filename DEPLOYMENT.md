@@ -22,4 +22,4 @@ Kiểm tra endpoint backend `/health` trả 200. Mở frontend qua HTTPS. Kiểm
 
 ## Phần cần cấu hình thêm
 
-Tự động chuyển mapping sang OMS cần cấu hình thêm tại môi trường tích hợp.
+Kết nối OMS tắt mặc định. Khi bật, cấp `OmsIntegration__Enabled=true`, `OmsIntegration__Endpoint` trỏ tới `/internal/contracts/H03/events` của OMS, `OmsIntegration__Token`, `OmsIntegration__LegalEntityId` và `OmsIntegration__ShopId`. Worker gửi mapping của sản phẩm đã duyệt hoặc đã xuất. Xem trạng thái bàn giao và lý do cần xử lý ở outbox theo pháp nhân.

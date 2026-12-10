@@ -27,6 +27,9 @@ builder.Services.AddDataProtection().SetApplicationName("Commerce.PIM")
 builder.Services.AddScoped<ICurrentActor, CurrentActor>();
 builder.Services.AddSingleton(new OperatorAccounts(builder.Configuration));
 builder.Services.AddScoped<PimService>();
+builder.Services.AddHttpClient("oms-h03", client => client.Timeout = TimeSpan.FromSeconds(12))
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+builder.Services.AddHostedService<PIM.Api.OmsMappingDelivery>();
 builder.Services.AddDbContext<PimDbContext>(options => options.UseSqlite(builder.Configuration.GetConnectionString("PimDb") ?? "Data Source=pim.db"));
 builder.Services.AddControllers().AddJsonOptions(options => { options.JsonSerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase; options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase)); });
 builder.Services.AddProblemDetails(); builder.Services.AddEndpointsApiExplorer(); builder.Services.AddSwaggerGen();

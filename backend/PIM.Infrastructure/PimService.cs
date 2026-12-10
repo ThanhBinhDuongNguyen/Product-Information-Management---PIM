@@ -172,7 +172,7 @@ public sealed class PimService(PimDbContext db, ICurrentActor actor)
         actor.RequireLegalEntity(old.LegalEntityId); actor.RequireShop(old.ShopId); actor.RequireRole(PimRoles.CatalogEditor, PimRoles.Admin);
         return await IdempotentAsync("mapping:supersede:" + old.Id, idempotencyKey, input, async () =>
         {
-            if (old.Version != input.ExpectedVersion) throw new ConflictException("VERSION_CONFLICT"); await EnsureWriterAsync(old.LegalEntityId, old.ShopId, ct); if (input.EffectiveAt <= old.EffectiveAt) throw new ArgumentException("Replacement must be effective after current mapping.");
+            if (old.Version != input.ExpectedVersion || old.Status != MappingStatus.Active) throw new ConflictException("VERSION_CONFLICT"); await EnsureWriterAsync(old.LegalEntityId, old.ShopId, ct); if (input.EffectiveAt <= old.EffectiveAt) throw new ArgumentException("Replacement must be effective after current mapping.");
             old.EffectiveUntil = input.EffectiveAt; old.Status = MappingStatus.Superseded; old.Version++;
             var product = await db.Products.FindAsync([old.ProductId], ct) ?? throw new KeyNotFoundException(); await AddH03Async(old, product, ct); await AddAuditAsync(old.LegalEntityId, old.ProductId, "Mapping superseded", old.Id.ToString(), ct); await db.SaveChangesAsync(ct); return old;
         }, ct);

@@ -220,6 +220,7 @@ public sealed class OutboxMessage
     public DateTimeOffset OccurredAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? ProcessedAt { get; set; }
     public int Attempts { get; set; }
+    public long NextAttemptUtcTicks { get; set; }
     public string? LastError { get; set; }
 }
 
