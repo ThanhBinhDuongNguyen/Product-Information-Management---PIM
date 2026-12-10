@@ -77,7 +77,38 @@ function ListPage({ catalogProducts, open, create }: { catalogProducts: Product[
             ))}
           </ul>
         ) : (
-          <div className="pim-table-wrap"><table className="pim-products-table text-left"><thead><tr>{["ID", "Hierarchy level", "Hình ảnh", "Tên hiển thị", "Nhóm sản phẩm", "Trạng thái", "Độ hoàn thiện"].map(head => <th key={head}>{head}{head === "Tên hiển thị" && <small>Ecommerce · English</small>}</th>)}</tr></thead><tbody>{pageRows.map(product => <tr key={product.id} onClick={() => open(product)} onKeyDown={event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(product); } }} tabIndex={0} role="button" aria-label={"Mở " + product.sku} className="cursor-pointer"><td className="font-medium">{product.sku}</td><td><span className="pim-type-chip">SIMPLE</span></td><td><div className="pim-product-thumb"><Package size={22} /></div></td><td className="pim-product-name">{product.name}</td><td>{product.family}</td><td><Status>{product.status ?? "ENABLED"}</Status></td><td><Status>{product.completeness}%</Status></td></tr>)}</tbody></table></div>
+          <div className="pim-table-wrap">
+            <table className="pim-products-table text-left">
+              <thead>
+                <tr>
+                  <th scope="col" className="pim-desktop-column">ID</th>
+                  <th scope="col" className="pim-desktop-column">Hierarchy level</th>
+                  <th scope="col" className="pim-desktop-column">Hình ảnh</th>
+                  <th scope="col" className="pim-name-column">Tên hiển thị<small>Ecommerce · English</small></th>
+                  <th scope="col" className="pim-desktop-column">Nhóm sản phẩm</th>
+                  <th scope="col">Trạng thái</th>
+                  <th scope="col">Độ hoàn thiện</th>
+                </tr>
+              </thead>
+              <tbody>
+                {pageRows.map(product => (
+                  <tr key={product.id} onClick={() => open(product)} className="cursor-pointer">
+                    <td className="pim-desktop-column font-medium">{product.sku}</td>
+                    <td className="pim-desktop-column"><span className="pim-type-chip">SIMPLE</span></td>
+                    <td className="pim-desktop-column"><div className="pim-product-thumb"><Package size={22} /></div></td>
+                    <td>
+                      <button type="button" className="pim-product-name" aria-label={`Mở ${product.sku}: ${product.name}`} onClick={event => { event.stopPropagation(); open(product); }}>
+                        {product.name}
+                      </button>
+                    </td>
+                    <td className="pim-desktop-column">{product.family}</td>
+                    <td><Status>{product.status ?? "ENABLED"}</Status></td>
+                    <td><Status>{product.completeness}%</Status></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
         <Pagination page={page} totalItems={rows.length} pageSize={10} onChange={setPage} />
       </section>

@@ -75,7 +75,8 @@
 .pim-products-table td { padding: .8rem 1rem; border-bottom: 1px solid var(--line); vertical-align: middle; }
 .pim-products-table tbody tr { transition: background-color 150ms ease; }
 .pim-products-table tbody tr:hover { background: var(--brand-soft); }
-.pim-product-name { color: var(--brand); font-weight: 600; }
+.pim-product-name { color: var(--brand); font-weight: 600; text-align: start; }
+.pim-product-name:is(:hover,:focus-visible) { text-decoration: underline; }
 .pim-type-chip { display: inline-flex; padding: .18rem .4rem; border: 1px solid #9bb3cb; border-radius: var(--radius-sm); color: var(--brand); font-size: .68rem; font-weight: 650; letter-spacing: .04em; }
 .pim-product-thumb { display: grid; place-items: center; width: 44px; height: 44px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--canvas); color: #7891ab; }
 .pim-filter-rail { background: var(--surface) !important; }
@@ -163,6 +164,12 @@
   .pim-page-header__actions { width: 100%; }
   .pim-page-header__actions .pim-primary-button { width: 100%; }
   .pim-list-toolbar { align-items: stretch; flex-direction: column; }
+  .pim-content .pim-products-table { width: 100%; min-width: 0; table-layout: fixed; }
+  .pim-products-table .pim-desktop-column, .pim-products-table th small { display: none; }
+  .pim-products-table .pim-name-column { width: 46%; }
+  .pim-products-table :is(th,td) { padding: .625rem .4375rem; white-space: normal; overflow-wrap: anywhere; }
+  .pim-products-table .pim-product-name { min-height: 44px; }
+  .pim-products-table .nexus-status { white-space: normal; max-width: 100%; }
   .pim-toolbar-controls { justify-content: space-between; }
   .pim-detail-main { padding: 1.25rem .875rem 2rem; }
   .pim-detail-banner { align-items: flex-start; flex-direction: column; }
