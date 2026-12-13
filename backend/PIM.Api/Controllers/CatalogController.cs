@@ -1,4 +1,4 @@
-using System.Security.Cryptography;
+﻿using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -23,6 +23,7 @@ public sealed class CatalogController(PimService service, PimDbContext db, ICurr
         if (input.Attributes.Any(x => !System.Text.RegularExpressions.Regex.IsMatch(x.Code, "^[a-zA-Z][a-zA-Z0-9_]{0,63}$") || string.IsNullOrWhiteSpace(x.Label) || x.Type is not ("text" or "number" or "enum")) || input.Attributes.Select(x => x.Code).Distinct().Count() != input.Attributes.Count) throw new ArgumentException("Thuộc tính trùng mã hoặc sai kiểu.");
         if (input.Attributes.Any(x => x.Type == "enum" && (x.Options is null || x.Options.Length == 0))) throw new ArgumentException("Thuộc tính lựa chọn cần có giá trị cho phép.");
         var row = await db.CatalogFamilies.SingleOrDefaultAsync(x => x.LegalEntityId == input.LegalEntityId && x.Code == code, ct);
+        var previous=row is null?null:new{row.Version,row.Label,row.RulesJson};
         if ((row?.Version ?? 0) != input.ExpectedVersion) throw new ConflictException("VERSION_CONFLICT");
         if (row is not null && await db.Products.AnyAsync(x => x.LegalEntityId == input.LegalEntityId && x.Family == code, ct)) {
             var old = JsonSerializer.Deserialize<AttributeRule[]>(row.RulesJson, CatalogSchema.Json) ?? [];
@@ -31,7 +32,7 @@ public sealed class CatalogController(PimService service, PimDbContext db, ICurr
         if (row is null) { row = new CatalogFamily { Id = Guid.NewGuid(), LegalEntityId = input.LegalEntityId, Code = code }; db.CatalogFamilies.Add(row); }
         else row.Version++;
         row.Label = input.Label.Trim(); row.RulesJson = JsonSerializer.Serialize(input.Attributes, CatalogSchema.Json);
-        await service.AddAuditAsync(input.LegalEntityId, null, "Family schema saved", code, ct);
+        await service.AddAuditAsync(input.LegalEntityId, null, "Family schema saved", JsonSerializer.Serialize(new{code,row.Version,row.Label,row.RulesJson,previous}), ct);
         await db.SaveChangesAsync(ct); return Ok(new { row.Code, row.Version });
     }
 
@@ -92,6 +93,7 @@ public sealed class CatalogController(PimService service, PimDbContext db, ICurr
         var old = await db.ChannelMappings.SingleOrDefaultAsync(x => x.Id == id, ct); if (old is null) return NotFound();
         actor.RequireLegalEntity(old.LegalEntityId); actor.RequireShop(old.ShopId); actor.RequireRole(PimRoles.CatalogEditor, PimRoles.Admin);
         await service.RequireWriterAsync(old.LegalEntityId, old.ShopId, ct);
+        if(await db.ExportAttempts.AnyAsync(x=>x.MappingId==old.Id&&x.Status==ExportStatus.WithdrawalPending,ct))throw new ConflictException("LISTING_WITHDRAWAL_PENDING");
         if (old.Status != MappingStatus.Active || old.Version != input.ExpectedVersion) throw new ConflictException("VERSION_CONFLICT");
         if (old.LegalEntityId != input.LegalEntityId || old.ShopId != input.ShopId || old.ListingId != input.ListingId || old.VariantId != input.VariantId || old.Channel != input.Channel) throw new ArgumentException("Replacement must preserve external listing/variant key.");
         var product = await db.Products.SingleOrDefaultAsync(x => x.Id == input.ProductId && x.LegalEntityId == old.LegalEntityId, ct);

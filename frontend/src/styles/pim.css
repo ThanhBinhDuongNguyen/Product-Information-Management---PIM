@@ -4,8 +4,8 @@
 .pim-navigation { flex: 1; min-height: 0; overflow-y: auto; padding: 1rem .75rem; }
 .pim-navigation button { display: flex; align-items: center; gap: .75rem; width: 100%; min-height: 44px; margin-bottom: .25rem; padding: .625rem .75rem; border-radius: var(--radius-md); text-align: left; color: var(--nav-muted); font-size: 13px; }
 .pim-navigation svg { flex-shrink: 0; }
-.pim-navigation button:hover { background: #25425e; color: white; }
-.pim-navigation button[aria-current=page] { color: white; background: #2d4e70; box-shadow: inset 3px 0 #91b7da; }
+.pim-navigation button:hover { background: #1c222d; color: white; }
+.pim-navigation button[aria-current=page] { color: white; background: var(--brand); box-shadow: inset 3px 0 #8ebaff; }
 .pim-column { min-width: 0; flex: 1; }
 .pim-topbar { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: .75rem; height: var(--header-height); padding: 0 2rem; border-bottom: 1px solid var(--line); background: var(--surface); }
 .pim-topbar p { flex: 1; min-width: 0; color: var(--muted); font-size: 13px; }
@@ -20,7 +20,7 @@
 .pim-content .grid > * { min-width: 0; }
 .pim-content .flex > * { min-width: 0; }
 .pim-content code { overflow-wrap: anywhere; }
-.pim-content h1 { font-size: clamp(1.5rem, 2vw, 1.75rem); color: var(--ink); font-weight: 650; }
+.pim-content h1 { font-size: clamp(1.5rem, 2vw, 1.75rem); color: var(--ink); font-weight: 600; }
 .pim-content :is(h2,h3) { font-weight: 600; }
 .pim-content .pim-actions { display: flex; align-items: center; gap: var(--pim-control-gap); min-height: 64px; height: auto; flex-wrap: wrap; padding-block: .75rem; background: var(--surface); }
 .pim-content :is(input:not([type=checkbox]):not([type=radio]),select,textarea) { min-height: 40px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); padding: var(--pim-control-padding); font-size: 14px; color: var(--ink); }
@@ -47,14 +47,14 @@
 .pim-page-body { max-width: 1440px; margin: 0 auto; padding: 2rem clamp(1rem, 3vw, 2.5rem) 3rem; }
 .pim-page-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 2rem; margin-bottom: 1.75rem; }
 .pim-page-header__main { min-width: 0; }
-.pim-page-header__eyebrow { margin: 0 0 .45rem; color: var(--muted); font-size: .75rem; font-weight: 650; letter-spacing: .08em; text-transform: uppercase; }
+.pim-page-header__eyebrow { margin: 0 0 .45rem; color: var(--muted); font-size: .75rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
 .pim-page-header h1 { margin: 0; color: var(--ink); font-size: clamp(1.75rem, 3vw, 2.35rem); letter-spacing: -.04em; }
 .pim-page-header__description { max-width: 680px; margin: .6rem 0 0; color: var(--muted); font-size: .95rem; }
 .pim-page-header__meta { display: flex; align-items: center; gap: .55rem; margin-top: 1rem; color: var(--muted); font-size: .875rem; }
 .pim-summary-value { color: var(--brand); font-weight: 700; }
 .pim-summary-divider { width: 1px; height: 1rem; margin-inline: .35rem; background: var(--line); }
 .pim-page-header__actions, .pim-toolbar-controls { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; }
-.pim-primary-button, .pim-secondary-button { display: inline-flex; align-items: center; justify-content: center; gap: .45rem; min-height: 40px; padding: var(--pim-control-padding); border-radius: var(--radius-md); font-size: .8125rem; font-weight: 650; }
+.pim-primary-button, .pim-secondary-button { display: inline-flex; align-items: center; justify-content: center; gap: .45rem; min-height: 40px; padding: var(--pim-control-padding); border-radius: var(--radius-md); font-size: .8125rem; font-weight: 600; }
 .pim-primary-button { border: 1px solid var(--brand); background: var(--brand); color: #fff; }
 .pim-primary-button:hover { background: var(--brand-hover); }
 .pim-secondary-button { border: 1px solid var(--line); background: var(--surface); color: var(--brand); }
@@ -70,7 +70,7 @@
 .pim-table-wrap { overflow-x: auto; }
 .pim-content .pim-products-table { min-width: 920px; border: 0; }
 .pim-products-table thead { background: #f7f9fc; }
-.pim-products-table th { padding: .8rem 1rem; border-bottom: 1px solid var(--line); color: var(--muted); font-size: .72rem; letter-spacing: .02em; text-transform: uppercase; }
+.pim-products-table th { padding: .8rem 1rem; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 14px; letter-spacing: normal; text-transform: none; }
 .pim-products-table th small { display: block; margin-top: .25rem; color: var(--subtle); font-size: .68rem; font-weight: 400; letter-spacing: normal; text-transform: none; }
 .pim-products-table td { padding: .8rem 1rem; border-bottom: 1px solid var(--line); vertical-align: middle; }
 .pim-products-table tbody tr { transition: background-color 150ms ease; }
@@ -106,10 +106,10 @@
 .pim-content > .pim-workspace > main > section:first-child,
 .pim-content > .pim-workspace > main > div:first-child { padding-top: .25rem; }
 .pim-content .pim-workspace main > section > :is(h1, h2) { letter-spacing: -.02em; }
-.pim-content .pim-workspace main > section > h2 { color: var(--ink); font-size: 1rem; font-weight: 650; }
+.pim-content .pim-workspace main > section > h2 { color: var(--ink); font-size: 1rem; font-weight: 600; }
 .pim-content .pim-workspace main > section > h2:not(:first-child) { margin-top: 2rem; }
 .pim-content .pim-workspace main table { table-layout: auto; }
-.pim-content .pim-workspace main table th { color: var(--muted); font-size: .72rem; letter-spacing: .02em; text-transform: uppercase; }
+.pim-content .pim-workspace main table th { color: var(--muted); font-size: 14px; letter-spacing: normal; text-transform: none; }
 .pim-content .pim-workspace main table td { overflow-wrap: anywhere; vertical-align: middle; }
 .pim-content .pim-workspace main table tbody tr { transition: background-color 150ms ease; }
 .pim-content .pim-workspace main table tbody tr:hover { background: var(--brand-soft); }

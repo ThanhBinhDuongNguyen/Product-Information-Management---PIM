@@ -1,3 +1,4 @@
+import { minorAmount } from "@/utils/money";
 import type { Product } from "@/features/products/types";
 import { http, pimMode } from "./http";
 
@@ -9,20 +10,22 @@ const fromApi = (item: ApiProduct): Product => ({
   netWeight: item.netWeight as number | undefined, grossWeight: item.grossWeight as number | undefined,
   dimensions: item.length && item.width && item.height ? { length: Number(item.length), width: Number(item.width), height: Number(item.height), unit: "CM" } : undefined,
   countryOfOrigin: item.countryOfOrigin as string | undefined, warrantyMonths: item.warrantyMonths as number | undefined, returnPolicy: item.returnPolicy as string | undefined, contactEmail: item.contactEmail as string | undefined,
-  sellerFeeRate: item.sellerFeeRate as number | undefined, minimumMarginRate: item.minimumMarginRate as number | null, otherCostsMinor: item.otherCostsMinor as number | null, currency: item.currency as string | null, costMinor: item.costMinor as number | null, salePriceMinor: item.salePriceMinor as number | null, voucherFundingMinor: item.voucherFundingMinor as number | null, attributes: item.attributes as Record<string,string> | undefined, completeness: Math.round([item.name, item.family, item.gtin, item.netWeight != null, item.grossWeight != null, item.length, item.width, item.height, item.countryOfOrigin, item.returnPolicy, item.contactEmail].filter(Boolean).length / 11 * 100),
+  sellerFeeRate: item.sellerFeeRate as number | undefined, minimumMarginRate: item.minimumMarginRate as number | null, otherCostsMinor: minorAmount(item.otherCostsMinor), currency: item.currency as string | null, costMinor: minorAmount(item.costMinor), salePriceMinor: minorAmount(item.salePriceMinor), voucherFundingMinor: minorAmount(item.voucherFundingMinor), attributes: item.attributes as Record<string,string> | undefined, completeness: Math.round([item.name, item.family, item.gtin, item.netWeight != null, item.grossWeight != null, item.length, item.width, item.height, item.countryOfOrigin, item.returnPolicy, item.contactEmail].filter(Boolean).length / 11 * 100),
 });
 const payload = (product: Partial<Product>) => ({
   legalEntityId, sku: product.sku ?? "", name: product.name ?? "", family: product.family ?? "", uom: product.uom ?? "EA", brandCode: product.brandCode ?? "unassigned", gtin: product.gtin ?? null,
   netWeight: product.netWeight ?? null, grossWeight: product.grossWeight ?? null, length: product.dimensions?.length ?? null, width: product.dimensions?.width ?? null, height: product.dimensions?.height ?? null,
   countryOfOrigin: product.countryOfOrigin ?? null, warrantyMonths: product.warrantyMonths ?? null, returnPolicy: product.returnPolicy ?? null, contactEmail: product.contactEmail ?? null,
-  currency: product.currency ?? null, costMinor: product.costMinor ?? null, salePriceMinor: product.salePriceMinor ?? null, sellerFeeRate: product.sellerFeeRate ?? null, voucherFundingMinor: product.voucherFundingMinor ?? null, attributes: product.attributes ?? {}, minimumMarginRate: product.minimumMarginRate ?? null, otherCostsMinor: product.otherCostsMinor ?? null,
+  currency: product.currency ?? null, costMinor: minorAmount(product.costMinor), salePriceMinor: minorAmount(product.salePriceMinor), sellerFeeRate: product.sellerFeeRate ?? null, voucherFundingMinor: minorAmount(product.voucherFundingMinor), attributes: product.attributes ?? {}, minimumMarginRate: product.minimumMarginRate ?? null, otherCostsMinor: minorAmount(product.otherCostsMinor),
 });
 
 export const productsService = {
   list: async () => pimMode === "api" ? (await http.get<ApiProduct[]>(`/products?legalEntityId=${encodeURIComponent(legalEntityId)}`)).data.map(fromApi) : (await http.get<Product[]>("/products")).data,
   getById: async (id: string) => pimMode === "api" ? fromApi((await http.get<ApiProduct>(`/products/${id}`)).data) : (await http.get<Product>(`/products/${id}`)).data,
   create: async (product: Omit<Product, "id">) => {
-    if (pimMode === "api") return fromApi((await http.post<ApiProduct>("/products", payload(product))).data);
+    if (pimMode === "api") {
+      return fromApi((await http.post<ApiProduct>("/products", payload(product))).data);
+    }
     const existing = await productsService.list(); if (existing.some(item => item.sku.toLowerCase() === product.sku.toLowerCase())) throw new Error("SKU already exists.");
     return (await http.post<Product>("/products", product)).data;
   },
@@ -36,18 +39,7 @@ export const productsService = {
         const body = path === "approve" ? { expectedVersion: patch.version ?? current.version, acceptedWarnings: [] } : { expectedVersion: patch.version ?? current.version };
         return fromApi((await http.post<ApiProduct>(`/products/${id}/${path}`, body)).data);
       }
-      const money = {
-        currency: data.currency ?? null,
-        costMinor: data.costMinor ?? null,
-        salePriceMinor: data.salePriceMinor ?? null,
-        voucherFundingMinor: data.voucherFundingMinor ?? null,
-      };
-      if ([money.costMinor, money.salePriceMinor, money.voucherFundingMinor].some(amount => amount !== null && (typeof amount !== "number" || !Number.isSafeInteger(amount)))) {
-        throw new Error("Giá đang lưu vượt độ chính xác của màn hình. Chưa lưu thay đổi để bảo toàn dữ liệu.");
-      }
-      for (const field of ["currency", "costMinor", "salePriceMinor", "voucherFundingMinor"] as const) { if (field in patch) money[field] = patch[field] ?? null; }
-      if ([money.costMinor, money.salePriceMinor, money.voucherFundingMinor].some(amount => amount !== null && (typeof amount !== "number" || !Number.isSafeInteger(amount)))) throw new Error("Giá phải là số nguyên trong giới hạn an toàn.");
-      const product = { ...payload({ ...current, ...patch }), ...money };
+      const product = payload({ ...current, ...patch });
       return fromApi((await http.patch<ApiProduct>(`/products/${id}`, { product, expectedVersion: patch.version ?? current.version, reason: "Updated from PIM UI" })).data);
     }
     if (patch.sku) { const existing = await productsService.list(); if (existing.some(item => item.id !== id && item.sku.toLowerCase() === patch.sku!.toLowerCase())) throw new Error("SKU already exists."); }

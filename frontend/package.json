@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build --webpack",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test:money": "node --experimental-strip-types --test tests/money.test.mjs"
   },
   "dependencies": {
     "@hookform/resolvers": "^7.0.7",
@@ -15,6 +16,7 @@
     "@tanstack/react-table": "^9.3.1",
     "axios": "^1.21.1",
     "lucide-react": "^1.74.0",
+    "motion": "15.0.2",
     "next": "16.4.6",
     "react": "19.3.0",
     "react-dom": "19.3.0",

@@ -1,11 +1,11 @@
-namespace PIM.Domain;
+﻿namespace PIM.Domain;
 
 public enum ProductStatus { Draft, Enriched, ReadyForReview, Approved, Exported, Archived }
 public enum MappingStatus { Active, Withdrawn, Superseded }
 public enum ImportStatus { Previewed, Committed, CommittedWithErrors }
 public enum ImportRowStatus { Accepted, Duplicate, Rejected, Pending }
 public enum ExceptionStatus { Open, WaitingExternal, PendingApproval, Closed, Ignored }
-public enum ExportStatus { Previewed, Blocked, Exported, PublishedExternal, Withdrawn }
+public enum ExportStatus { Previewed, Blocked, Exported, PublishedExternal, Withdrawn, WithdrawalPending }
 public enum SourceMode { Standalone, Connected, Frozen }
 
 public sealed class CatalogFamily
@@ -177,6 +177,15 @@ public sealed class ExceptionCase
 
 public sealed class ExportAttempt
 {
+    public int Version { get; set; } = 1;
+    public string? WithdrawalRequestedBy { get; set; }
+    public string? WithdrawalReason { get; set; }
+    public DateTimeOffset? WithdrawalRequestedAt { get; set; }
+    public int? WithdrawalMappingVersion { get; set; }
+    public string? WithdrawalConfirmedBy { get; set; }
+    public string? WithdrawalEvidence { get; set; }
+    public DateTimeOffset? WithdrawalEffectiveAt { get; set; }
+
     public string? CsvContent { get; set; }
     public Guid Id { get; set; }
     public string LegalEntityId { get; set; } = "";

@@ -1,10 +1,14 @@
 "use client";
+import {accessCanWrite} from "@/access/AccessShell";
+import { useAnimate } from "motion/react-mini";
+import { useReducedMotion } from "motion/react";
 import Image from "next/image";
 import { Children, cloneElement, isValidElement, useEffect, useId, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { catalog, downloadCsv, downloadText, legal, shop, type Media, type Family, type Rule, type Case, type Audit } from "@/services/catalog.service";
+import { catalog, downloadCsv, downloadText, legal, shop, type Media, type Family, type Rule, type Case, type Audit, type Attempt } from "@/services/catalog.service";
+import { minorAmount } from "@/utils/money";
 import { productsService } from "@/services/products.service";
-import { apiError, authSettings, loginAs, loginWithPassword, logout, pimMode } from "@/services/http";
+import { http, apiError } from "@/services/http";
 import type { Product } from "@/features/products/types";
 import { trapDialogFocus } from "@/lib/dialog-focus";
 
@@ -22,9 +26,17 @@ export function Panel({ title, children, action }: { title: string; children: Re
   return <section className="pim-core-panel"><div className="pim-core-heading"><h1>{title}</h1>{action}</div>{children}</section>;
 }
 function Field({ label, children }: { label: string; children: ReactNode }) { const id = useId(); return <label className="pim-core-field"><span id={id}>{label}</span>{Children.map(children, child => isValidElement(child) && typeof child.type === "string" && ["input","select","textarea"].includes(child.type) ? cloneElement(child as ReactElement<Record<string,unknown>>, { "aria-labelledby": id }) : child)}</label>; }
-function Modal({ title, close, busy = false, children }: { title: string; close: () => void; busy?: boolean; children: ReactNode }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => { const el = dialog.current; const before = document.activeElement as HTMLElement; el?.showModal(); return () => { el?.close(); before?.focus?.(); }; }, []);
+function Modal({ title, close: onClose, busy = false, children }: { title: string; close: () => void; busy?: boolean; children: ReactNode }) {
+  const [dialog, animate] = useAnimate<HTMLDialogElement>();
+  const reduced = useReducedMotion();
+  const closing = useRef(false);
+  async function close() {
+    if (closing.current || busy) return;
+    closing.current = true;
+    await animate(dialog.current!, { opacity: 0 }, { duration: reduced ? 0 : 0.12 });
+    onClose();
+  }
+  useEffect(() => { const el = dialog.current; const before = document.activeElement as HTMLElement; el?.showModal(); if (el) animate(el, { opacity: [0, 1] }, { duration: reduced ? 0 : 0.2 }); return () => { el?.close(); before?.focus?.(); }; }, [animate, dialog, reduced]);
   return <dialog ref={dialog} aria-label={title} className="pim-core-dialog" onKeyDown={trapDialogFocus} onCancel={event => { event.preventDefault(); event.stopPropagation(); if (!busy) close(); }} onClick={event => { if (!busy && event.target === dialog.current) close(); }}><div className="pim-core-dialog-heading"><h2>{title}</h2><button type="button" disabled={busy} aria-label="Đóng popup" onClick={close}>×</button></div><div className="pim-core-dialog-body">{children}</div></dialog>;
 }
 export function Table({ heads, children }: { heads: string[]; children: ReactNode }) {
@@ -37,40 +49,26 @@ const checked = (form: FormData, key: string) => form.get(key) === "on";
 export function SessionBar() {
   const session = useSession();
   const client = useQueryClient();
-  const settings = useQuery({ queryKey: ["auth-settings"], queryFn: authSettings, enabled: pimMode === "api" });
-  const resetSession = () => client.resetQueries({ predicate: query => query.queryKey[0] !== "auth-settings" });
-  const login = useMutation({ mutationFn: loginWithPassword, onSuccess: resetSession });
-  const demo = useMutation({ mutationFn: loginAs, onSuccess: resetSession });
-  const signOut = useMutation({ mutationFn: logout, onSuccess: resetSession });
-  if (pimMode !== "api") return null;
-  return <div className="pim-session">
-    {session.data ? <span>{session.data.username} · {session.data.roles.join(", ")} · {legal} / {shop}</span> : null}
-    {settings.data?.demoLogin ? <form onSubmit={event => { event.preventDefault(); demo.mutate(text(new FormData(event.currentTarget), "user")); }}>
-      <select aria-label="Tài khoản local" name="user" defaultValue="editor">{["editor", "approver", "steward", "admin"].map(user => <option key={user}>{user}</option>)}</select>
-      <button className="pim-secondary-button" disabled={demo.isPending}>Đăng nhập local</button>
-    </form> : session.data ? <button className="pim-secondary-button" onClick={() => signOut.mutate()} disabled={signOut.isPending}>Đăng xuất</button> :
-      <form className="pim-core-form" onSubmit={event => {
-        event.preventDefault();
-        const data = new FormData(event.currentTarget);
-        login.mutate({ username: text(data, "username"), password: String(data.get("password") ?? "") });
-      }}>
-        <Field label="Tên đăng nhập"><input name="username" autoComplete="username" required /></Field>
-        <Field label="Mật khẩu"><input name="password" type="password" autoComplete="current-password" required /></Field>
-        <button className="pim-primary-button" disabled={login.isPending}>Đăng nhập</button>
-      </form>}
-    <ErrorMessage error={login.error || demo.error || signOut.error || settings.error}/>
-  </div>;
+  async function logout() {
+    try { await http.post("/auth/logout"); }
+    finally {
+      client.clear();
+      window.location.assign("/login?loggedOut=1");
+    }
+  }
+  return <div className="pim-session"><span>{session.data?.username ?? "Đang xác thực"} · {session.data?.roles.join(", ")} · {legal} / {shop}</span><button type="button" className="pim-link" onClick={() => void logout()}>Đăng xuất</button><ErrorMessage error={session.error}/></div>;
 }
-function roles(session: ReturnType<typeof useSession>, ...allowed: string[]) { return !!session.data?.roles.some(role => role === "Admin" || allowed.includes(role)); }
+function roles(session: ReturnType<typeof useSession>, ...allowed: string[]) { return accessCanWrite() && !!session.data?.roles.some(role => role === "Admin" || allowed.includes(role)); }
 
 export function ProductEditor({ id, close, saved }: { id?: string; close: () => void; saved: (id: string) => void }) {
+  const [tab,setTab]=useState("attributes");
   const product = useQuery({ queryKey: ["product", id], queryFn: () => productsService.getById(id!), enabled: !!id, retry: false, refetchOnWindowFocus: false });
   if (id && product.isPending) return <p role="status">Đang tải sản phẩm…</p>;
   if (id && product.error) return <ErrorMessage error={product.error}/>;
-  return <ProductForm key={product.data?.version ?? "new"} product={product.data} close={close} saved={saved}/>;
+  return <ProductForm key={product.data?.version ?? "new"} product={product.data} close={close} saved={saved} tab={tab} setTab={setTab}/>;
 }
-function ProductForm({ product, close, saved }: { product?: Product; close: () => void; saved: (id: string) => void }) {
-  const [tab, setTab] = useState("attributes"); const [assetOpen, setAssetOpen] = useState(false); const [next, setNext] = useState("");
+function ProductForm({ product, close, saved,tab,setTab }: { product?: Product; close: () => void; saved: (id: string) => void;tab:string;setTab:(value:string)=>void }) {
+  const [assetOpen, setAssetOpen] = useState(false); const [next, setNext] = useState("");
   const session = useSession(); const refresh = useRefresh(); const media = useMedia();
   const families = useQuery({ queryKey: ["families"], queryFn: catalog.families });
   const brands = useQuery({ queryKey: ["brands"], queryFn: catalog.brands });
@@ -80,6 +78,7 @@ function ProductForm({ product, close, saved }: { product?: Product; close: () =
   const canEdit = roles(session, "CatalogEditor", "Steward");
   const canApprove = roles(session, "CatalogApprover");
   const editable = (field: string) => {
+    if (product && field === "sku") return false;
     if (product?.status === "ARCHIVED" || owners.isPending || owners.isError) return false;
     const policy = owners.data?.find(p => p.field.toLowerCase() === field.toLowerCase());
     return policy ? !!session.data?.roles.some(r => r === "Admin" || (JSON.parse(policy.allowedRolesJson) as string[]).includes(r)) : canEdit;
@@ -91,7 +90,8 @@ function ProductForm({ product, close, saved }: { product?: Product; close: () =
     for (const key of ["sku","name","brandCode","gtin","countryOfOrigin","returnPolicy","contactEmail"] as const) if (form.has(key)) patch[key] = value(key);
     if (form.has("family")) patch.family = family;
     if (form.has("uom")) patch.uom = value("uom") as Product["uom"];
-    for (const key of ["netWeight","grossWeight","warrantyMonths","sellerFeeRate","costMinor","salePriceMinor","voucherFundingMinor","minimumMarginRate","otherCostsMinor"] as const) if (form.has(key)) (patch as Record<string, unknown>)[key] = number(form,key);
+    for (const key of ["netWeight","grossWeight","warrantyMonths","sellerFeeRate","minimumMarginRate"] as const) if (form.has(key)) (patch as Record<string, unknown>)[key] = number(form,key);
+    for (const key of ["costMinor","salePriceMinor","voucherFundingMinor","otherCostsMinor"] as const) if (form.has(key)) patch[key] = minorAmount(text(form,key));
     if (form.has("currency")) patch.currency = value("currency") || null;
     if (form.has("length")) {
       const dims = [number(form,"length"),number(form,"width"),number(form,"height")];
@@ -116,8 +116,9 @@ function ProductForm({ product, close, saved }: { product?: Product; close: () =
   ];
   return <Panel title={product ? product.name : "Tạo sản phẩm"} action={<button onClick={close} className="pim-secondary-button">Về danh sách</button>}>
     {product && <><Notice>SKU: {product.sku} · {product.status} · phiên bản {product.version}. Mức hoàn thiện cơ bản: {product.completeness}%.</Notice>
-    <div className="pim-core-tabs">{[["attributes","Thuộc tính"],["assets","Tài nguyên"],["completeness","Độ hoàn thiện"],["mappings","Ánh xạ kênh"],["history","Lịch sử"],["quote","Mô phỏng giá"]].map(([key,label]) => <button key={key} aria-pressed={tab === key} onClick={() => setTab(key)}>{label}</button>)}</div>
+    <div className="pim-core-tabs">{[["attributes","Thuộc tính"],["packaging","Hồ sơ đóng gói"],["assets","Tài nguyên"],["completeness","Độ hoàn thiện"],["mappings","Ánh xạ kênh"],["history","Lịch sử"],["quote","Mô phỏng giá"]].map(([key,label]) => <button key={key} aria-pressed={tab === key} onClick={() => setTab(key)}>{label}</button>)}</div>
     <div className="pim-lifecycle-card"><b>Duyệt vòng đời</b><p>Tài khoản hiện tại: {session.data?.username}. Người sửa và người duyệt phải khác nhau.</p><div className="pim-actions"><select aria-label="Trạng thái tiếp theo" value={next} onChange={e => setNext(e.target.value)}><option value="">Chọn trạng thái</option>{available.map(state => <option key={state}>{state}</option>)}</select><button className={button} disabled={!next || transition.isPending} onClick={() => transition.mutate()}>Áp dụng chuyển trạng thái</button></div><ErrorMessage error={transition.error}/></div></>}
+    {product?.status === "ARCHIVED" && <Notice>Sản phẩm đã lưu trữ, chỉ xem; không thể lưu thay đổi.</Notice>}
     {tab === "attributes" && <form onSubmit={e => { e.preventDefault(); save.mutate(new FormData(e.currentTarget)); }}><div className="pim-core-fields">
       {fields.map(field => <Field key={field.key} label={field.label}><input name={field.key} type={field.type ?? "text"} step={field.step} min={field.min} max={field.max} required={field.key === "sku" || field.key === "name"} disabled={!editable(field.key)} defaultValue={String((product as unknown as Record<string,unknown>)?.[field.key] ?? "")}/></Field>)}
       <Field label="Họ sản phẩm"><input name="family" list="pim-families" required value={family} disabled={!editable("family")} onChange={e => setFamily(e.target.value)}/><datalist id="pim-families">{families.data?.map(f => <option key={f.code} value={f.code}>{f.label}</option>)}</datalist></Field>
@@ -126,8 +127,9 @@ function ProductForm({ product, close, saved }: { product?: Product; close: () =
       <Field label="Tiền tệ (VND: 1 đồng; USD: 1 cent)"><select name="currency" defaultValue={product?.currency ?? ""} disabled={!editable("currency")}><option value="">Chưa xác nhận</option><option>VND</option><option>USD</option></select></Field>
       {(["length","width","height"] as const).map((dim,i) => <Field key={dim} label={["Dài (cm)","Rộng (cm)","Cao (cm)"][i]}><input name={dim} type="number" min="0.001" step="0.001" disabled={!editable(dim)} defaultValue={product?.dimensions?.[dim] ?? ""}/></Field>)}
       {ruleSet?.attributes.map(rule => <Field key={rule.code} label={rule.label + (rule.unit ? " (" + rule.unit + ")" : "") + (rule.required ? " · bắt buộc khi duyệt" : "")}>{rule.type === "enum" ? <select name={"attr." + rule.code} defaultValue={product?.attributes?.[rule.code] ?? ""} disabled={!editable("attributes")}><option value="">Chưa nhập</option>{rule.options?.map(o => <option key={o}>{o}</option>)}</select> : <input name={"attr." + rule.code} type={rule.type === "number" ? "number" : "text"} step="any" defaultValue={product?.attributes?.[rule.code] ?? ""} disabled={!editable("attributes")}/>}</Field>)}
-    </div><Notice>Giá trị để trống được lưu là chưa có dữ liệu. Không tự quy đổi giá cũ khi chưa xác nhận tiền tệ. Ảnh, mapping và dữ liệu giá được kiểm tra tiếp ở bước duyệt.</Notice><ErrorMessage error={save.error || owners.error || families.error}/><button className={button} disabled={save.isPending || (!canEdit && !canApprove)}>{save.isPending ? "Đang lưu…" : "Lưu sản phẩm"}</button></form>}
+    </div><Notice>Giá trị để trống được lưu là chưa có dữ liệu. Không tự quy đổi giá cũ khi chưa xác nhận tiền tệ. Ảnh, mapping và dữ liệu giá được kiểm tra tiếp ở bước duyệt.</Notice><ErrorMessage error={save.error || owners.error || families.error}/><button className={button} disabled={save.isPending || product?.status === "ARCHIVED" || owners.isPending || owners.isError || (!canEdit && !canApprove)}>{save.isPending ? "Đang lưu…" : "Lưu sản phẩm"}</button></form>}
     {tab === "assets" && <><button className={button} disabled={!canEdit} onClick={() => setAssetOpen(true)}>Thêm tài nguyên</button><MediaGrid media={linked} open={() => setAssetOpen(true)}/>{assetOpen && <Modal title="Tài nguyên sản phẩm" close={() => setAssetOpen(false)}><AssetLibrary productId={product?.id}/></Modal>}</>}
+    {tab === "packaging" && product && <Packaging product={product}/>}
     {tab === "completeness" && <Readiness product={product!} media={linked} family={ruleSet}/>}
     {tab === "mappings" && <Mappings product={product!}/>}
     {tab === "history" && <History productId={product?.id}/>}
@@ -135,7 +137,8 @@ function ProductForm({ product, close, saved }: { product?: Product; close: () =
   </Panel>;
 }
 function Readiness({ product, media, family }: { product: Product; media: Media[]; family?: Family }) {
-  const tests: [string,boolean][] = [["Có GTIN",!!product.gtin],["Có đủ số đo đóng gói",!!product.dimensions && product.netWeight != null && product.grossWeight != null],["Có xuất xứ, đổi trả, liên hệ",!!product.countryOfOrigin && !!product.returnPolicy && !!product.contactEmail],["Ảnh đại diện còn quyền sử dụng",media.some(a => a.isMain && !!a.fileName && !a.rightsRevoked && (!a.rightsEffectiveUntil || new Date(a.rightsEffectiveUntil) > new Date()))],["Đã xác nhận dữ liệu giá",!!product.currency && product.costMinor != null && product.salePriceMinor != null && product.sellerFeeRate != null && product.voucherFundingMinor != null && product.minimumMarginRate != null && product.otherCostsMinor != null],...(family?.attributes.filter(r => r.required).map(r => [r.label, !!product.attributes?.[r.code]?.trim()] as [string,boolean]) ?? [])];
+  const packaging=useQuery({queryKey:["packaging",product.id],queryFn:()=>http.get<{verifiedSalePack:boolean}>(`/products/${product.id}/packaging`).then(r=>r.data)});
+  const tests: [string,boolean][] = [["Nguồn đo kiện bán đã xác minh",packaging.data?.verifiedSalePack===true],["Có GTIN",!!product.gtin],["Có đủ số đo đóng gói",!!product.dimensions && product.netWeight != null && product.grossWeight != null],["Có xuất xứ, đổi trả, liên hệ",!!product.countryOfOrigin && !!product.returnPolicy && !!product.contactEmail],["Ảnh đại diện còn quyền sử dụng",media.some(a => a.isMain && !!a.fileName && !a.rightsRevoked && (!a.rightsEffectiveUntil || new Date(a.rightsEffectiveUntil) > new Date()))],["Đã xác nhận dữ liệu giá",!!product.currency && product.costMinor != null && product.salePriceMinor != null && product.sellerFeeRate != null && product.voucherFundingMinor != null && product.minimumMarginRate != null && product.otherCostsMinor != null],...(family?.attributes.filter(r => r.required).map(r => [r.label, !!product.attributes?.[r.code]?.trim()] as [string,boolean]) ?? [])];
   return <><Notice>Checklist cơ bản theo hồ sơ hiện tại. Backend kiểm tra kiểu dữ liệu, biên giá và quyền tại thời điểm gửi duyệt; đây chưa phải kết quả kiểm tra trực tiếp của sàn.</Notice><Table heads={["Điều kiện","Kết quả"]}>{tests.map(([label,valid]) => <tr key={label}><td>{label}</td><td>{valid ? "Đủ dữ liệu" : "Cần bổ sung"}</td></tr>)}</Table></>;
 }
 export function History({ productId }: { productId?: string }) {
@@ -157,6 +160,8 @@ export function AssetLibrary({ productId }: { productId?: string }) {
     return catalog.upload(form);
   }, onSuccess: async () => { setSelected(null); await refresh(); } });
   const revoke = useMutation({ mutationFn: (id:string) => catalog.revoke(id), onSuccess: async () => { setSelected(null); await refresh(); } });
+  const impactId=selected&&selected!=="new"?selected.id:undefined;
+  const impact=useQuery({queryKey:["asset-impact",impactId],enabled:!!impactId,queryFn:()=>http.get<{items:{id:string;shopId:string;channel:string;listingId:string;variantId:string;status:string;snapshotVerified:boolean;mappingStatus:string}[]}>(`/assets/${impactId}/impact`).then(r=>r.data)});
   const shown = (data.data ?? []).filter(a => (!productId || a.productId === productId) && (a.code+" "+a.label).toLowerCase().includes(search.toLowerCase()));
   return <><div className="pim-actions"><input aria-label="Tìm tài nguyên" placeholder="Tìm mã hoặc tên" value={search} onChange={e => setSearch(e.target.value)}/><button className={button} disabled={!canEdit} onClick={() => { save.reset(); setSelected("new"); }}>Tải ảnh lên</button></div><ErrorMessage error={data.error}/><MediaGrid media={shown} open={asset => { save.reset(); revoke.reset(); setSelected(asset); }}/>
   {selected && <Modal title={selected === "new" ? "Tải ảnh sản phẩm" : selected.label} close={() => setSelected(null)} busy={save.isPending || revoke.isPending}><form onSubmit={e => { e.preventDefault(); save.mutate(new FormData(e.currentTarget)); }} className="pim-core-form">
@@ -167,7 +172,7 @@ export function AssetLibrary({ productId }: { productId?: string }) {
     {selected === "new" ? <Field label="Ảnh PNG / JPEG / WebP, tối đa 5 MB"><input type="file" name="file" accept="image/png,image/jpeg,image/webp" required/></Field> : <Notice>Checksum: {selected.checksum} · {selected.sizeBytes} bytes · phiên bản {selected.version}</Notice>}
     <ErrorMessage error={save.error || revoke.error}/><button className={button} disabled={!canEdit || save.isPending || (selected !== "new" && selected.rightsRevoked)}>Lưu tài nguyên</button>
     {selected !== "new" && canApprove && !selected.rightsRevoked && <button type="button" className="pim-secondary-button" disabled={revoke.isPending} onClick={() => revoke.mutate(selected.id)}>Thu hồi quyền sử dụng</button>}
-  </form></Modal>}</>;
+  </form>{selected!=="new"&&<section className="mt-4 space-y-3"><h3>Listing trong các bản xuất có dùng tài nguyên</h3><ErrorMessage error={impact.error}/>{impact.isPending?<p role="status">Đang đối chiếu snapshot…</p>:impact.data?.items.length?<><Table heads={["Kênh / shop","Listing / biến thể","Trạng thái","Căn cứ"]}>{impact.data.items.map(x=><tr key={x.id}><td>{x.channel} / {x.shopId}</td><td>{x.listingId} / {x.variantId}</td><td>{x.status} · mapping {x.mappingStatus}</td><td>{x.snapshotVerified?"Có snapshot tham chiếu asset":"Hồ sơ cũ thiếu snapshot: cần đối chiếu nguồn"}</td></tr>)}</Table><Notice>Vào Vận hành dữ liệu → Kiểm tra & xuất để đề nghị/xác nhận gỡ từ nguồn; hoặc thay ảnh và duyệt lại trước lần xuất mới. Chưa có xác nhận nguồn thì chưa coi là đã gỡ.</Notice></>:<p>Chưa tìm thấy bản xuất có ảnh này trong các shop bạn được phép xem.</p>}</section>}</Modal>}</>;
 }
 
 export function ReferenceData() {
@@ -211,7 +216,7 @@ function Mappings({ product }: { product:Product }) {
 }
 function PriceSimulator({product}:{product:Product}) {
   const [vouchers,setVouchers]=useState([{amount:"",funding:"seller"}]);
-  const quote=useMutation({mutationFn:(form:FormData)=>catalog.quote({currency:product.currency,salePriceMinor:number(form,"sale"),costMinor:number(form,"cost"),sellerFeeRate:number(form,"fee"),otherCostsMinor:number(form,"other"),minimumMarginRate:number(form,"margin"),vouchers:vouchers.filter(v=>v.amount!=="").map(v=>({amountMinor:Number(v.amount),funding:v.funding}))})});
+  const quote=useMutation({mutationFn:(form:FormData)=>catalog.quote({currency:product.currency,salePriceMinor:minorAmount(text(form,"sale")),costMinor:minorAmount(text(form,"cost")),sellerFeeRate:number(form,"fee"),otherCostsMinor:minorAmount(text(form,"other")),minimumMarginRate:number(form,"margin"),vouchers:vouchers.filter(v=>v.amount!=="").map(v=>({amountMinor:minorAmount(v.amount),funding:v.funding}))})});
   return <><Notice>Mô phỏng giả định cho {product.currency ?? "tiền tệ chưa xác nhận"}, dùng đơn vị nhỏ nhất. Không cập nhật giá đã lưu. Voucher người bán và trợ giá sàn được tách riêng; trợ giá sàn chỉ nhập khi đã xác nhận đủ điều kiện.</Notice><form className="pim-core-form" onSubmit={e=>{e.preventDefault();quote.mutate(new FormData(e.currentTarget));}}><div className="pim-core-fields">
     {[["sale","Giá bán",product.salePriceMinor],["cost","Giá vốn",product.costMinor],["fee","Tỷ lệ phí (0–1)",product.sellerFeeRate],["other","Chi phí biến đổi khác",product.otherCostsMinor],["margin","Biên tối thiểu (0–1)",product.minimumMarginRate]].map(([key,label,value])=><Field key={String(key)} label={String(label)}><input name={String(key)} type="number" min="0" step={key==="fee"||key==="margin"?"0.0001":"1"} defaultValue={value??""} max={key==="fee"||key==="margin"?"1":undefined}/></Field>)}
     </div>{vouchers.map((voucher,i)=><div className="pim-actions" key={i}><Field label={"Voucher "+(i+1)}><input aria-label={"Giá trị voucher "+(i+1)} type="number" min="0" step="1" value={voucher.amount} onChange={e=>setVouchers(current=>current.map((v,j)=>j===i?{...v,amount:e.target.value}:v))}/></Field><select aria-label={"Nguồn tài trợ "+(i+1)} value={voucher.funding} onChange={e=>setVouchers(current=>current.map((v,j)=>j===i?{...v,funding:e.target.value}:v))}><option value="seller">Người bán tài trợ</option><option value="platform">Sàn tài trợ</option></select><button type="button" onClick={()=>setVouchers(current=>current.filter((_,j)=>i!==j))}>Bỏ</button></div>)}
@@ -262,7 +267,7 @@ function Imports(){
     <div className="pim-actions"><input aria-label="File CSV sản phẩm" type="file" accept=".csv,text/csv" onChange={e=>{setFile(e.target.files?.[0]??null);setBatch(null);preview.reset();commit.reset();}}/><button className={button} disabled={!roles(session,"CatalogEditor")||preview.isPending||!file} onClick={()=>preview.mutate()}>Xem trước CSV</button>
     <button className="pim-secondary-button" disabled={products.isFetching||!!products.error} onClick={()=>downloadCsv("pim-catalog-template.csv",[["sku","name","family","version"],...(products.data?.map(p=>[p.sku,p.name,p.family,p.version])??[])])}>Tải danh mục / mẫu cập nhật</button></div><ErrorMessage error={preview.error||commit.error||data.error}/>
     {batch&&<div className="pim-notice"><b>{batch.fileName} · {batch.status}</b><p>{batch.rows.filter(r=>r.status!=="rejected").length} dòng hợp lệ · {batch.rows.filter(r=>r.status==="rejected").length} dòng lỗi</p><Table heads={["Dòng","Trạng thái","Lỗi"]}>{batch.rows.map(r=><tr key={r.lineNumber}><td>{r.lineNumber}</td><td>{r.status}</td><td>{r.error||"—"}</td></tr>)}</Table><div className="pim-actions"><button className={button} disabled={batch.status!=="previewed"||commit.isPending} onClick={()=>commit.mutate()}>Xác nhận nhập dữ liệu</button><button className="pim-secondary-button" onClick={()=>errors(batch)}>Tải lỗi từng dòng</button></div></div>}
-    <h2>Lịch sử batch</h2><Table heads={["File","Trạng thái","Dòng hợp lệ","Lỗi","Thời điểm"]}>{data.data?.map(b=><tr key={b.id}><td><button className="pim-link" onClick={()=>setDetail(b)}>{b.fileName}</button></td><td>{b.status}</td><td>{b.rows?.filter(r=>r.status!=="rejected").length??"—"}</td><td>{b.rows?.filter(r=>r.status==="rejected").length??"—"}</td><td>{when(b.createdAt)}</td></tr>)}</Table>
+    <h2>Lịch sử batch</h2><Table heads={["File","Trạng thái","Dòng hợp lệ","Lỗi","Thời điểm"]}>{data.data?.map(b=><tr key={b.id}><td><button data-row-detail className="pim-link" onClick={()=>setDetail(b)}>{b.fileName}</button></td><td>{b.status}</td><td>{b.rows?.filter(r=>r.status!=="rejected").length??"—"}</td><td>{b.rows?.filter(r=>r.status==="rejected").length??"—"}</td><td>{when(b.createdAt)}</td></tr>)}</Table>
     {detail&&<Modal title={detail.fileName} close={()=>setDetail(null)}><Notice>Checksum: {detail.checksum}</Notice><Table heads={["Dòng","Trạng thái","Lỗi"]}>{detail.rows.map(r=><tr key={r.lineNumber}><td>{r.lineNumber}</td><td>{r.status}</td><td>{r.error||"—"}</td></tr>)}</Table><button className={button} onClick={()=>errors(detail)}>Tải lỗi từng dòng</button></Modal>}</>;
 }
 function Cases(){
@@ -275,7 +280,7 @@ function Cases(){
   },onSuccess:async()=>{setSelected(null);await refresh();}});
   const canWork=roles(session,"CatalogEditor","Steward","CatalogApprover");const canClose=roles(session,"CatalogApprover");
   const terminal=selected&&selected!=="new"&&["closed","ignored"].includes(selected.status);
-  return <><button className={button} disabled={!roles(session,"CatalogEditor","Steward")} onClick={()=>{mutation.reset();setSelected("new");}}>Mở ngoại lệ</button><ErrorMessage error={data.error}/><Table heads={["Lý do","Owner","Hạn xử lý","Trạng thái"]}>{data.data?.map(c=><tr key={c.id}><td><button className="pim-link" onClick={()=>{mutation.reset();setSelected(c);}}>{c.reasonCode}</button></td><td>{c.owner||c.ownerRole}</td><td>{when(c.dueAt)}</td><td>{c.status}</td></tr>)}</Table>
+  return <><button className={button} disabled={!roles(session,"CatalogEditor","Steward")} onClick={()=>{mutation.reset();setSelected("new");}}>Mở ngoại lệ</button><ErrorMessage error={data.error}/><Table heads={["Lý do","Owner","Hạn xử lý","Trạng thái"]}>{data.data?.map(c=><tr key={c.id}><td><button data-row-detail className="pim-link" onClick={()=>{mutation.reset();setSelected(c);}}>{c.reasonCode}</button></td><td>{c.owner||c.ownerRole}</td><td>{when(c.dueAt)}</td><td>{c.status}</td></tr>)}</Table>
     {selected&&<Modal title={selected==="new"?"Mở hồ sơ ngoại lệ":selected.reasonCode} close={()=>setSelected(null)} busy={mutation.isPending}><form className="pim-core-form" onSubmit={e=>{e.preventDefault();mutation.mutate(new FormData(e.currentTarget));}}>
       {selected==="new"&&<><Field label="Lý do"><input name="reason" required/></Field><Field label="Sản phẩm"><select name="productId"><option value="">Chung catalog</option>{products.data?.map(p=><option value={p.id} key={p.id}>{p.sku}</option>)}</select></Field></>}
       <Field label="Nhóm phụ trách"><input name="ownerRole" required defaultValue={selected==="new"?"CatalogEditor":selected.ownerRole}/></Field><Field label="Người phụ trách"><input name="owner" required defaultValue={selected==="new"?"":selected.owner}/></Field>
@@ -289,7 +294,7 @@ function Cases(){
 function Exports(){
   const products=useProducts();const maps=useQuery({queryKey:["mappings"],queryFn:catalog.mappings});const attempts=useQuery({queryKey:["attempts"],queryFn:catalog.attempts});const session=useSession();const refresh=useRefresh();
   const [channel,setChannel]=useState("TIKTOK");const [selected,setSelected]=useState<Awaited<ReturnType<typeof catalog.attempts>>[number]|null>(null);
-  const [results,setResults]=useState<{sku:string;status:string;reason:string}[]>([]);
+  const [results,setResults]=useState<{sku:string;status:string;reason:string}[]>([]);const [withdrawBusy,setWithdrawBusy]=useState(false);
   const exportData=useMutation({mutationFn:async()=>{
     const eligible=maps.data?.filter(m=>m.channel===channel&&m.status==="active"&&products.data?.some(p=>p.id===m.productId&&["APPROVED","EXPORTED"].includes(p.status ?? "")))??[];
     if(!eligible.length)throw new Error("Chưa có sản phẩm đã duyệt với mapping active trong kênh/shop này.");
@@ -306,8 +311,14 @@ function Exports(){
   const evidence=useMutation({mutationFn:(form:FormData)=>catalog.evidence(selected!.id,text(form,"evidence")),onSuccess:async()=>{setSelected(null);await refresh();}});
   return <><Notice>Xuất CSV nội bộ theo từng mapping (chưa phải mẫu upload đã nghiệm thu của sàn). Sản phẩm lỗi bị chặn riêng. Chỉ ghi PublishedExternal khi người có quyền nhập bằng chứng nguồn; hệ thống không đăng trực tiếp lên sàn.</Notice><div className="pim-actions"><select aria-label="Kênh xuất" value={channel} onChange={e=>setChannel(e.target.value)}><option>TIKTOK</option><option>SHOPEE</option><option>D2C</option></select><span>Shop: {shop}</span><button className={button} disabled={!roles(session,"CatalogApprover")||exportData.isPending||products.isFetching||maps.isFetching||!!products.error||!!maps.error} onClick={()=>exportData.mutate()}>Xuất sản phẩm đã duyệt</button></div><ErrorMessage error={exportData.error||attempts.error||maps.error}/>
     {results.length>0&&<Table heads={["SKU","Kết quả","Lý do"]}>{results.map((r,i)=><tr key={i}><td>{r.sku}</td><td>{r.status}</td><td>{r.reason}</td></tr>)}</Table>}
-    <Table heads={["Sản phẩm","Mapping","Trạng thái","Bằng chứng","Thời điểm"]}>{attempts.data?.map(a=><tr key={a.id}><td><button className="pim-link" onClick={()=>{evidence.reset();setSelected(a);}}>{products.data?.find(p=>p.id===a.productId)?.sku??a.productId}</button></td><td>{a.mappingId}</td><td>{a.status}</td><td>{a.evidence}</td><td>{when(a.createdAt)}</td></tr>)}</Table>
-    {selected&&<Modal title="Kết quả xuất & bằng chứng đăng" close={()=>setSelected(null)} busy={evidence.isPending}><Notice>{selected.status} · phiên bản sản phẩm {selected.productVersion}</Notice><p>{selected.evidence}</p><button className="pim-secondary-button" disabled={redownload.isPending} onClick={()=>redownload.mutate(selected.id)}>Tải lại CSV từ snapshot</button><ErrorMessage error={redownload.error}/>{selected.status==="exported"&&<form className="pim-core-form" onSubmit={e=>{e.preventDefault();evidence.mutate(new FormData(e.currentTarget));}}><Field label="Bằng chứng xác nhận từ nguồn"><textarea name="evidence" required/></Field><ErrorMessage error={evidence.error}/><button className={button} disabled={!roles(session,"CatalogApprover")||evidence.isPending}>Ghi nhận xác nhận nguồn</button></form>}</Modal>}</>;
+    <Table heads={["Sản phẩm","Mapping","Trạng thái","Bằng chứng","Thời điểm"]}>{attempts.data?.map(a=><tr key={a.id}><td><button data-row-detail className="pim-link" onClick={()=>{evidence.reset();setSelected(a);}}>{products.data?.find(p=>p.id===a.productId)?.sku??a.productId}</button></td><td>{a.mappingId}</td><td>{a.status}</td><td>{a.evidence}</td><td>{when(a.createdAt)}</td></tr>)}</Table>
+    {selected&&<Modal title="Kết quả xuất & bằng chứng đăng" close={()=>setSelected(null)} busy={evidence.isPending||withdrawBusy}><Notice>{selected.status} · phiên bản sản phẩm {selected.productVersion}</Notice><p>{selected.evidence}</p><button className="pim-secondary-button" disabled={redownload.isPending} onClick={()=>redownload.mutate(selected.id)}>Tải lại CSV từ snapshot</button><ErrorMessage error={redownload.error}/>{selected.status==="exported"&&<form className="pim-core-form" onSubmit={e=>{e.preventDefault();evidence.mutate(new FormData(e.currentTarget));}}><Field label="Bằng chứng xác nhận từ nguồn"><textarea name="evidence" required/></Field><ErrorMessage error={evidence.error}/><button className={button} disabled={!roles(session,"CatalogApprover")||evidence.isPending}>Ghi nhận xác nhận nguồn</button></form>}<WithdrawalPanel attempt={selected} onBusy={setWithdrawBusy} onUpdated={async next=>{setSelected(next);await refresh();}}/></Modal>}</>;
+}
+function WithdrawalPanel({attempt,onBusy,onUpdated}:{attempt:Attempt;onBusy:(busy:boolean)=>void;onUpdated:(next:Attempt)=>Promise<void>}){
+ const session=useSession(),command=useRef<{signature:string;key:string}|null>(null);
+ const mutation=useMutation({mutationFn:async(form:FormData)=>{const action=text(form,"action"),body=action==="confirmation"?{expectedVersion:attempt.version,evidence:text(form,"evidence"),effectiveAt:new Date(text(form,"effectiveAt")).toISOString()}:{expectedVersion:attempt.version,reason:text(form,"reason")};const signature=JSON.stringify({action,body});if(command.current?.signature!==signature)command.current={signature,key:crypto.randomUUID()};return (await http.post<Attempt>(`/exports/${attempt.id}/withdrawal-${action}`,body,{headers:{"Idempotency-Key":command.current.key}})).data;},onMutate:()=>onBusy(true),onSuccess:async data=>{command.current=null;await onUpdated(data);},onSettled:()=>onBusy(false)});
+ const writable=roles(session,"CatalogEditor","CatalogApprover","Steward"),maker=attempt.withdrawalRequestedBy===session.data?.username;
+ return <section aria-label="Gỡ listing theo xác nhận nguồn" className="mt-5 space-y-3 rounded-lg border border-slate-200 p-4"><h3>Gỡ listing theo xác nhận nguồn</h3><Notice>Đề nghị gỡ chỉ mở hồ sơ chờ. Chỉ ghi ngừng bán/mapping withdrawn khi người khác xác nhận chứng cứ nguồn; PIM không gọi API gỡ sàn trong bản local.</Notice>{attempt.withdrawalReason&&<p className="break-words">Đề nghị: {attempt.withdrawalRequestedBy} · {attempt.withdrawalReason}</p>}{attempt.status==="publishedExternal"&&writable&&<form className="pim-core-form" onSubmit={e=>{e.preventDefault();mutation.mutate(new FormData(e.currentTarget));}}><input type="hidden" name="action" value="request"/><Field label="Lý do đề nghị gỡ listing"><textarea name="reason" required maxLength={1000}/></Field><button className={button} disabled={mutation.isPending}>Đề nghị gỡ listing</button></form>}{attempt.status==="withdrawalPending"&&<><p role="status">Đang chờ nguồn xác nhận gỡ. Mapping vẫn hiệu lực; OMS chưa nhận ngừng bán.</p>{roles(session,"CatalogApprover")&&!maker&&<form className="pim-core-form" onSubmit={e=>{e.preventDefault();mutation.mutate(new FormData(e.currentTarget));}}><input type="hidden" name="action" value="confirmation"/><Field label="Bằng chứng nguồn xác nhận gỡ"><textarea name="evidence" required maxLength={2000}/></Field><Field label="Thời điểm nguồn ngừng bán"><input name="effectiveAt" type="datetime-local" required/></Field><button className={button} disabled={mutation.isPending}>Xác nhận nguồn đã gỡ</button></form>}{maker&&<form className="pim-core-form" onSubmit={e=>{e.preventDefault();mutation.mutate(new FormData(e.currentTarget));}}><input type="hidden" name="action" value="cancel"/><Field label="Lý do hủy đề nghị chưa xác nhận"><input name="reason" required maxLength={1000}/></Field><button className="pim-secondary-button" disabled={mutation.isPending}>Hủy đề nghị gỡ</button></form>}</>}{attempt.status==="withdrawn"&&<><p>Đã xác nhận nguồn: {attempt.withdrawalConfirmedBy} · {when(attempt.withdrawalEffectiveAt??undefined)}</p><p className="break-words">{attempt.withdrawalEvidence}</p>{writable&&<a className="pim-link" href={`/api/pim/exports/${attempt.id}/withdrawal-handoff`} download>Tải gói H03 ngừng bán</a>}</>}<ErrorMessage error={mutation.error}/></section>;
 }
 function Ownership(){
  const query=useQuery({queryKey:["owners"],queryFn:catalog.owners});
@@ -329,4 +340,17 @@ function Sources(){
  return <><Notice>Chuyển nguồn phải freeze, đối chiếu và được người khác xác nhận. Checkpoint cần dẫn tới biên bản đối chiếu ID/mapping và hồ sơ đang mở. Nguồn Connected hoặc Frozen khóa ghi local; chưa có adapter thì giữ Standalone.</Notice><ErrorMessage error={data.error||mutation.error||confirm.error}/>
  <Table heads={["Shop","Nguồn","Version","Checkpoint","Yêu cầu chờ"]}>{data.data?.map(s=><tr key={s.shopId}><td>{s.shopId}</td><td>{s.mode}</td><td>{s.version}</td><td>{s.checkpoint}</td><td>{s.pendingMode??"—"} {s.pendingMode&&roles(session,"CatalogApprover")&&<button className="pim-secondary-button" disabled={s.requestedBy===session.data?.username||confirm.isPending} onClick={()=>confirm.mutate(s)}>Xác nhận chuyển nguồn</button>}</td></tr>)}</Table>
  {roles(session,"Admin")&&<form className="pim-core-form" onSubmit={e=>{e.preventDefault();mutation.mutate(new FormData(e.currentTarget));}}><Field label="Shop"><select name="shop" onChange={e=>{const input=e.currentTarget.form?.elements.namedItem("version") as HTMLInputElement;input.value=String(data.data?.find(s=>s.shopId===e.target.value)?.version??0);}}>{data.data?.map(s=><option key={s.shopId}>{s.shopId}</option>)}</select></Field><input type="hidden" name="version" value={data.data?.[0]?.version??0}/><Field label="Đích chuyển"><select name="target"><option value="connected">Connected</option><option value="standalone">Standalone</option></select></Field><Field label="Checkpoint / biên bản đối chiếu"><textarea name="checkpoint" required minLength={10}/></Field><label><input type="checkbox" required/> Đã đối chiếu ID, mapping và hồ sơ đang mở; đã xác định adapter nhận nguồn.</label><button className={button} disabled={mutation.isPending||data.isFetching||!!data.error}>Freeze & đề nghị chuyển nguồn</button></form>}</>;
+}
+
+
+type PackageRecord={id:string;context:string;version:number;productVersion:number;netWeightKg:number;grossWeightKg:number;lengthCm:number;widthCm:number;heightCm:number;baseUnitsPerPack:number;tie:number|null;hi:number|null;sourceReference:string;measuredAt:string;measuredBy:string;reason:string};
+const packageContexts={Product:"Sản phẩm",SalePack:"Kiện bán / đơn vị SKU",Carton:"Thùng",Pallet:"Pallet"};
+function Packaging({product}:{product:Product}){
+ const session=useSession(),refresh=useRefresh(),[open,setOpen]=useState(false),[context,setContext]=useState("SalePack"),[selected,setSelected]=useState<PackageRecord|null>(null),attempt=useRef<{signature:string;key:string}|null>(null);
+ const query=useQuery({queryKey:["packaging",product.id],queryFn:()=>http.get<{version:number;status:string;verifiedSalePack:boolean;records:PackageRecord[]}>(`/products/${product.id}/packaging`).then(r=>r.data)});
+ const mutation=useMutation({mutationFn:async(form:FormData)=>{const body={expectedProductVersion:query.data!.version,context,netWeight:number(form,"netWeight"),grossWeight:number(form,"grossWeight"),weightUnit:text(form,"weightUnit"),length:number(form,"length"),width:number(form,"width"),height:number(form,"height"),dimensionUnit:text(form,"dimensionUnit"),baseUnitsPerPack:number(form,"baseUnitsPerPack"),sourceReference:text(form,"sourceReference"),measuredAt:new Date(text(form,"measuredAt")).toISOString(),reason:text(form,"reason"),tie:number(form,"tie"),hi:number(form,"hi")};const signature=JSON.stringify(body);if(attempt.current?.signature!==signature)attempt.current={signature,key:crypto.randomUUID()};return http.post(`/products/${product.id}/packaging`,body,{headers:{"Idempotency-Key":attempt.current.key}});},onSuccess:async()=>{attempt.current=null;setOpen(false);await refresh();}});
+ const latest=query.data?.records.find(x=>x.context===context),canWrite=roles(session,"CatalogEditor")&&product.status!=="ARCHIVED";
+ return <section aria-label="Hồ sơ đóng gói" className="space-y-4"><Notice>Số đo được lưu riêng theo ngữ cảnh và phiên bản, chuẩn hóa về kg/cm. Nguồn và thời điểm đo phải có căn cứ. Thay đổi tạo bản mới, đưa bản đã duyệt về nháp; lịch sử xuất cũ giữ nguyên.</Notice><ErrorMessage error={query.error}/>{query.isPending?<p role="status">Đang tải hồ sơ đo…</p>:query.data&&<><p>{query.data.verifiedSalePack?"Kiện bán: đã xác minh nguồn và khớp số đo hiện hành.":"Kiện bán: cần xác minh nguồn đo trước khi gửi duyệt hoặc xuất."}</p><div className="pim-actions">{canWrite&&<button className={button} onClick={()=>{mutation.reset();attempt.current=null;setContext("SalePack");setOpen(true);}}>Ghi phiên bản số đo</button>}<button className="pim-secondary-button" disabled={query.isFetching} onClick={()=>void query.refetch()}>Tải lại hồ sơ đo</button></div><Table heads={["Ngữ cảnh","Phiên bản","Khối lượng / kích thước chuẩn","Nguồn đo"]}>{query.data.records.map(row=><tr key={row.id}><td><button data-row-detail className="pim-link" aria-haspopup="dialog" onClick={()=>setSelected(row)}>{packageContexts[row.context as keyof typeof packageContexts]}</button></td><td>v{row.version} · sản phẩm v{row.productVersion}</td><td>{row.netWeightKg}/{row.grossWeightKg} kg · {row.lengthCm} × {row.widthCm} × {row.heightCm} cm</td><td>{row.sourceReference} · {row.measuredBy}</td></tr>)}</Table>{!query.data.records.length&&<p>Hồ sơ cũ chưa có nguồn đo được xác minh. Dữ liệu hiện có được giữ nguyên để đối chiếu.</p>}</>}
+ {open&&query.data&&<Modal title="Ghi phiên bản số đo đóng gói" busy={mutation.isPending} close={()=>setOpen(false)}><Field label="Ngữ cảnh số đo"><select value={context} onChange={e=>setContext(e.target.value)}>{Object.entries(packageContexts).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></Field><form key={context} onSubmit={e=>{e.preventDefault();mutation.mutate(new FormData(e.currentTarget));}}><fieldset disabled={mutation.isPending} className="space-y-4"><div className="pim-core-fields">{[["netWeight","Khối lượng tịnh",latest?.netWeightKg??product.netWeight],["grossWeight","Khối lượng gộp cùng ngữ cảnh",latest?.grossWeightKg??product.grossWeight],["length","Chiều dài",latest?.lengthCm??product.dimensions?.length],["width","Chiều rộng",latest?.widthCm??product.dimensions?.width],["height","Chiều cao",latest?.heightCm??product.dimensions?.height],["baseUnitsPerPack","Số đơn vị cơ sở trong quy cách",latest?.baseUnitsPerPack??1]].map(([key,label,value])=><Field key={String(key)} label={String(label)}><input name={String(key)} type="number" min={key==="netWeight"?"0":"0.000001"} max="1000000" step="any" required defaultValue={value??""}/></Field>)}<Field label="Đơn vị khối lượng"><select name="weightUnit"><option>KG</option><option>G</option><option>LB</option></select></Field><Field label="Đơn vị kích thước"><select name="dimensionUnit"><option>CM</option><option>MM</option><option>M</option><option>IN</option></select></Field>{context==="Pallet"&&<><Field label="Tie: số thùng mỗi lớp"><input name="tie" type="number" min="1" step="1"/></Field><Field label="Hi: số lớp"><input name="hi" type="number" min="1" step="1"/></Field></>}<Field label="Nguồn đo / chứng từ quy cách"><input name="sourceReference" required maxLength={1000}/></Field><Field label="Thời điểm đo"><input name="measuredAt" type="datetime-local" required/></Field><Field label="Lý do thay đổi số đo"><input name="reason" required maxLength={1000}/></Field></div><p className="pim-notice">Kiện bán tương ứng 1 đơn vị SKU. Thùng/pallet khai báo lượng quy đổi có căn cứ; Tie/Hi không thay thế số lượng đơn vị cơ sở. Tệp bàn giao chỉ ghi sẵn sàng, chưa xác nhận WMS/kênh đã nhận.</p><button className={button}>{mutation.isPending?"Đang lưu…":"Lưu phiên bản số đo"}</button><ErrorMessage error={mutation.error}/></fieldset></form></Modal>}
+ {selected&&<Modal title="Chi tiết phiên bản số đo" close={()=>setSelected(null)}><dl className="space-y-3 break-words"><div>{packageContexts[selected.context as keyof typeof packageContexts]} · v{selected.version} · Sản phẩm v{selected.productVersion}</div><div>Tịnh / gộp: {selected.netWeightKg} / {selected.grossWeightKg} kg</div><div>{selected.lengthCm} × {selected.widthCm} × {selected.heightCm} cm · {selected.baseUnitsPerPack} đơn vị cơ sở</div><div>Tie / Hi: {selected.tie??"Chưa khai báo"} / {selected.hi??"Chưa khai báo"}</div><div>Nguồn: {selected.sourceReference} · {when(selected.measuredAt)} · {selected.measuredBy}</div><div>{selected.reason}</div></dl><a className="pim-link" href={`/api/pim/products/${product.id}/packaging/${selected.id}/handoff`} download>Tải hồ sơ bàn giao WMS / kênh</a></Modal>}</section>;
 }

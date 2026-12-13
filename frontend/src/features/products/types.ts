@@ -22,11 +22,11 @@ export type Product = {
   returnPolicy?: string;
   contactEmail?: string;
   minimumMarginRate?: number | null;
-  otherCostsMinor?: number | null;
+  otherCostsMinor?: string | number | null;
   currency?: string | null;
-  costMinor?: number | null;
-  salePriceMinor?: number | null;
-  voucherFundingMinor?: number | null;
+  costMinor?: string | number | null;
+  salePriceMinor?: string | number | null;
+  voucherFundingMinor?: string | number | null;
   attributes?: Record<string,string>;
   version?: number;
 };

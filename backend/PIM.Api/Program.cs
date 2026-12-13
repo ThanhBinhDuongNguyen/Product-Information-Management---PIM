@@ -1,3 +1,4 @@
+﻿using Prototype.Access;
 using System.Security.Claims;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -31,7 +32,8 @@ builder.Services.AddHttpClient("oms-h03", client => client.Timeout = TimeSpan.Fr
     .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 builder.Services.AddHostedService<PIM.Api.OmsMappingDelivery>();
 builder.Services.AddDbContext<PimDbContext>(options => options.UseSqlite(builder.Configuration.GetConnectionString("PimDb") ?? "Data Source=pim.db"));
-builder.Services.AddControllers().AddJsonOptions(options => { options.JsonSerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase; options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase)); });
+builder.Services.AddScoped<PIM.Api.NexusProductFilter>();
+builder.Services.AddControllers(o=>o.Filters.AddService<PIM.Api.NexusProductFilter>()).AddJsonOptions(options => { options.JsonSerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase; options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase)); options.JsonSerializerOptions.Converters.Add(new PIM.Api.MinorAmountStringConverter()); });
 builder.Services.AddProblemDetails(); builder.Services.AddEndpointsApiExplorer(); builder.Services.AddSwaggerGen();
 var secureCookies = builder.Environment.IsDevelopment() ? CookieSecurePolicy.SameAsRequest : CookieSecurePolicy.Always;
 builder.Services.AddAntiforgery(options =>
@@ -71,6 +73,7 @@ builder.WebHost.ConfigureKestrel(options =>
     options.AddServerHeader = false;
     options.Limits.MaxRequestBodySize = 10_000_000;
 });
+builder.AddModuleAccess();
 var app = builder.Build();
 app.Use(async (context, next) =>
 {
@@ -102,7 +105,7 @@ app.UseExceptionHandler(errorApp => errorApp.Run(async context =>
     extensions["code"] = code; extensions["correlationId"] = correlationId; context.Response.StatusCode = status; await context.Response.WriteAsJsonAsync(new ProblemDetails { Status = status, Title = code, Detail = detail, Extensions = { ["code"] = code, ["correlationId"] = correlationId, ["reasons"] = extensions.GetValueOrDefault("reasons") } });
 }));
 if (app.Environment.IsDevelopment()) { app.UseSwagger(); app.UseSwaggerUI(); }
-app.UseCors("pim"); app.UseAuthentication();
+app.UseCors("pim"); app.UseAuthentication(); app.UsePrototypeAccess();
 app.Use(async (context, next) =>
 {
     if (context.User.Identity?.IsAuthenticated == true &&
@@ -140,6 +143,6 @@ using (var scope = app.Services.CreateScope())
     await db.SaveChangesAsync();
 }
 if (app.Environment.IsDevelopment() && builder.Configuration.GetValue<bool>("DemoData:Enabled"))
-    using (var demoScope = app.Services.CreateScope()) await UiDemoSeed.InitializeAsync(demoScope.ServiceProvider.GetRequiredService<PimDbContext>());
+    using (var demoScope = app.Services.CreateScope()) { var demoDb=demoScope.ServiceProvider.GetRequiredService<PimDbContext>();await UiDemoSeed.InitializeAsync(demoDb);await PackagingDemoSeed.InitializeAsync(demoDb); }
 app.Run();
 public partial class Program { }

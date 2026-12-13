@@ -296,6 +296,31 @@ namespace PIM.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("WithdrawalConfirmedBy")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset?>("WithdrawalEffectiveAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("WithdrawalEvidence")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("WithdrawalMappingVersion")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("WithdrawalReason")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset?>("WithdrawalRequestedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("WithdrawalRequestedBy")
+                        .HasColumnType("TEXT");
+
                     b.HasKey("Id");
 
                     b.HasIndex("LegalEntityId", "ShopId", "MappingId", "ProductVersion", "Status")
@@ -554,6 +579,79 @@ namespace PIM.Infrastructure.Persistence.Migrations
                     b.ToTable("OutboxMessages");
                 });
 
+            modelBuilder.Entity("PIM.Domain.PackagingMeasurement", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("BaseUnitsPerPack")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Context")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("GrossWeightKg")
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("HeightCm")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("Hi")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<decimal>("LengthCm")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("MeasuredAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("MeasuredBy")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<decimal>("NetWeightKg")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("OriginalInputJson")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("ProductId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("ProductVersion")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SourceReference")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("Tie")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Version")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<decimal>("WidthCm")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProductId", "Context", "Version")
+                        .IsUnique();
+
+                    b.ToTable("PackagingMeasurements");
+                });
+
             modelBuilder.Entity("PIM.Domain.Product", b =>
                 {
                     b.Property<Guid>("Id")
@@ -763,6 +861,15 @@ namespace PIM.Infrastructure.Persistence.Migrations
                         .WithMany("Assets")
                         .HasForeignKey("ProductId")
                         .OnDelete(DeleteBehavior.SetNull);
+                });
+
+            modelBuilder.Entity("PIM.Domain.PackagingMeasurement", b =>
+                {
+                    b.HasOne("PIM.Domain.Product", null)
+                        .WithMany()
+                        .HasForeignKey("ProductId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("PIM.Domain.ProductVersion", b =>

@@ -1,3 +1,4 @@
+﻿import { minorAmount } from "@/utils/money";
 import { http } from "@/services/http";
 import type { AssetRecord, BrandRecord } from "@/services/pim.service";
 export type Rule = { code: string; label: string; type: "text" | "number" | "enum"; required: boolean; unit?: string; options?: string[] };
@@ -7,7 +8,7 @@ export type Case = { id: string; productId?: string; ownerRole: string; owner?: 
 export type ImportLine = { lineNumber: number; sku: string; name: string; family: string; expectedVersion: number | null; rawJson: string };
 export type Batch = { id: string; fileName: string; status: string; checksum: string; createdAt: string; rows: { lineNumber: number; status: string; error?: string }[] };
 export type Mapping = { id: string; productId: string; channel: string; shopId: string; listingId: string; variantId: string; mappingVersion: number; version: number; status: string; effectiveAt: string };
-export type Attempt = { csvContent?: string; id: string; productId: string; mappingId: string; shopId: string; status: string; evidence: string; createdAt: string; productVersion: number };
+export type Attempt = { version:number;withdrawalRequestedBy?:string|null;withdrawalReason?:string|null;withdrawalConfirmedBy?:string|null;withdrawalEvidence?:string|null;withdrawalEffectiveAt?:string|null; csvContent?: string; id: string; productId: string; mappingId: string; shopId: string; status: string; evidence: string; createdAt: string; productVersion: number };
 export type Audit = { id: string; productId?: string; actor: string; action: string; detail: string; occurredAt: string };
 export type Owner = { id: string; field: string; ownerRole: string; allowedRolesJson: string; sourceSystemsJson: string };
 export type Source = { shopId: string; mode: string; version: number; checkpoint?: string; pendingMode?: string; requestedBy?: string };
@@ -47,7 +48,11 @@ export const catalog = {
   history: (id: string) => http.get<Audit[]>("/products/" + id + "/history").then(r => r.data),
   owners: () => http.get<Owner[]>("/field-ownership-policies" + scope).then(r => r.data),
   sources: () => http.get<Source[]>("/sources" + scope).then(r => r.data),
-  quote: (input: Record<string, unknown>) => http.post<Record<string, unknown>>("/price-quote", input).then(r => r.data),
+  quote: async (input: Record<string, unknown>) => {
+    const vouchers = Array.isArray(input.vouchers) ? input.vouchers as { amountMinor?: unknown; funding?: unknown }[] : [];
+    const body = { ...input, salePriceMinor: minorAmount(input.salePriceMinor), costMinor: minorAmount(input.costMinor), otherCostsMinor: minorAmount(input.otherCostsMinor), vouchers: vouchers.map(voucher => ({ ...voucher, amountMinor: minorAmount(voucher.amountMinor) })) };
+    return (await http.post<Record<string, unknown>>("/price-quote", body)).data;
+  },
 };
 export function downloadCsv(name: string, rows: unknown[][]) {
   const csv = "\uFEFF" + rows.map(row => row.map(value => {

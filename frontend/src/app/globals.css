@@ -2,4 +2,10 @@
 @import "../styles/nexus-tokens.css";
 @import "../styles/pim.css";
 
-/* NexusOMS UI 1.0 */
+/* OMS UI 2.0 */
+
+@import "../styles/oms-ui.css";
+
+@media(prefers-reduced-motion:reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}

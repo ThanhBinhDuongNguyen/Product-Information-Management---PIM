@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using PIM.Domain;
@@ -12,7 +12,7 @@ public static class CatalogSchema
     public static async Task ValidateAsync(PimDbContext db, Product p, bool required, CancellationToken ct)
     {
         var family = await db.CatalogFamilies.AsNoTracking().SingleOrDefaultAsync(x => x.LegalEntityId == p.LegalEntityId && x.Code == p.Family, ct);
-        if (family is null) return;
+        if (family is null) { if(required)throw new HoldException("FAMILY_SCHEMA_REQUIRED",["Họ sản phẩm chưa có bộ quy tắc được khai báo. Tạo schema trong Danh mục / thuộc tính trước khi phát hành."]);return; }
         var values = ReadAttributes(p.AttributesJson);
         foreach (var rule in JsonSerializer.Deserialize<AttributeRule[]>(family.RulesJson, Json) ?? [])
         {

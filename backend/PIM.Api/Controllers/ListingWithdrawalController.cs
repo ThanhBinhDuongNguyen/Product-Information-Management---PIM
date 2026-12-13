@@ -1,0 +1,18 @@
+﻿using System.Text;
+using System.Text.Json;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using PIM.Application;
+using PIM.Domain;
+using PIM.Infrastructure;
+namespace PIM.Api.Controllers;
+[ApiController,Route("api/pim")]
+public sealed class ListingWithdrawalController(PimDbContext db,PimService service,ICurrentActor actor):ControllerBase
+{
+ string Key()=>Request.Headers["Idempotency-Key"].ToString();
+ [HttpPost("exports/{id:guid}/withdrawal-request")]public Task<ExportAttempt> RequestWithdrawal(Guid id,WithdrawalRequest input,CancellationToken ct)=>service.RequestWithdrawalAsync(id,input,Key(),ct);
+ [HttpPost("exports/{id:guid}/withdrawal-confirmation")]public Task<ExportAttempt> Confirm(Guid id,WithdrawalConfirmation input,CancellationToken ct)=>service.ConfirmWithdrawalAsync(id,input,Key(),ct);
+ [HttpPost("exports/{id:guid}/withdrawal-cancel")]public Task<ExportAttempt> Cancel(Guid id,WithdrawalRequest input,CancellationToken ct)=>service.CancelWithdrawalAsync(id,input,Key(),ct);
+ [HttpGet("assets/{id:guid}/impact")]public async Task<IActionResult> Impact(Guid id,CancellationToken ct){var asset=await db.MediaAssets.AsNoTracking().SingleOrDefaultAsync(x=>x.Id==id,ct);if(asset is null)return NotFound();actor.RequireLegalEntity(asset.LegalEntityId);var attempts=await db.ExportAttempts.AsNoTracking().Where(x=>x.LegalEntityId==asset.LegalEntityId&&actor.Shops.Contains(x.ShopId)&&x.Status!=ExportStatus.Blocked&&x.Status!=ExportStatus.Previewed).ToListAsync(ct);var affected=attempts.Where(x=>x.CsvContent?.Contains(id.ToString(),StringComparison.OrdinalIgnoreCase)==true||x.CsvContent is null&&x.ProductId==asset.ProductId).ToArray();var ids=affected.Select(x=>x.MappingId).ToArray();var maps=await db.ChannelMappings.AsNoTracking().Where(x=>ids.Contains(x.Id)&&actor.Shops.Contains(x.ShopId)).ToDictionaryAsync(x=>x.Id,ct);return Ok(new{asset.Id,asset.RightsRevoked,items=affected.Select(x=>new{x.Id,x.ProductId,x.ShopId,x.MappingId,x.ProductVersion,x.Status,x.Version,snapshotVerified=x.CsvContent is not null,channel=maps.GetValueOrDefault(x.MappingId)?.Channel,listingId=maps.GetValueOrDefault(x.MappingId)?.ListingId,variantId=maps.GetValueOrDefault(x.MappingId)?.VariantId,mappingStatus=maps.GetValueOrDefault(x.MappingId)?.Status})});}
+ [HttpGet("exports/{id:guid}/withdrawal-handoff")]public async Task<IActionResult> Handoff(Guid id,CancellationToken ct){var attempt=await db.ExportAttempts.AsNoTracking().SingleOrDefaultAsync(x=>x.Id==id,ct);if(attempt is null)return NotFound();actor.RequireLegalEntity(attempt.LegalEntityId);actor.RequireShop(attempt.ShopId);actor.RequireRole(PimRoles.CatalogEditor,PimRoles.CatalogApprover,PimRoles.Steward,PimRoles.Admin);if(attempt.Status!=ExportStatus.Withdrawn)return Conflict(new{code="SOURCE_CONFIRMATION_REQUIRED"});var mapping=await db.ChannelMappings.AsNoTracking().SingleAsync(x=>x.Id==attempt.MappingId,ct);var product=await db.Products.AsNoTracking().SingleAsync(x=>x.Id==attempt.ProductId,ct);var messages=await db.OutboxMessages.AsNoTracking().Where(x=>x.Type=="H03.ListingMappingPublished"&&x.Scope==mapping.LegalEntityId+":"+mapping.ShopId).ToListAsync(ct);var message=messages.SingleOrDefault(x=>{using var p=JsonDocument.Parse(x.PayloadJson);return p.RootElement.GetProperty("idempotencyKey").GetString()==$"h03:{mapping.Id}:{mapping.MappingVersion}:Withdrawn";});if(message is null)return Conflict(new{code="H03_HANDOFF_MISSING"});return File(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new{@event=JsonSerializer.Deserialize<JsonElement>(message.PayloadJson),sku=product.Sku,productName=product.Name,effectiveUntil=mapping.EffectiveUntil,deliveryStatus="READY_FOR_HANDOFF",automaticDelivery=false})),"application/json",$"H03-withdrawal-{id}.json");}
+}

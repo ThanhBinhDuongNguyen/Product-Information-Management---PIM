@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using PIM.Domain;
 
 namespace PIM.Infrastructure;
@@ -6,6 +6,7 @@ namespace PIM.Infrastructure;
 public sealed class PimDbContext(DbContextOptions<PimDbContext> options) : DbContext(options)
 {
     public DbSet<CatalogFamily> CatalogFamilies => Set<CatalogFamily>();
+    public DbSet<PackagingMeasurement> PackagingMeasurements=>Set<PackagingMeasurement>();
     public DbSet<Product> Products => Set<Product>();
     public DbSet<ProductVersion> ProductVersions => Set<ProductVersion>();
     public DbSet<MediaAsset> MediaAssets => Set<MediaAsset>();
@@ -24,6 +25,7 @@ public sealed class PimDbContext(DbContextOptions<PimDbContext> options) : DbCon
 
     protected override void OnModelCreating(ModelBuilder b)
     {
+        b.Entity<PackagingMeasurement>(e=>{e.HasKey(x=>x.Id);e.HasIndex(x=>new{x.ProductId,x.Context,x.Version}).IsUnique();e.HasOne<Product>().WithMany().HasForeignKey(x=>x.ProductId).OnDelete(DeleteBehavior.Restrict);});
         b.Entity<CatalogFamily>(e => { e.HasKey(x => x.Id); e.HasIndex(x => new { x.LegalEntityId, x.Code }).IsUnique(); });
         b.Entity<Product>().Property(x => x.Version).IsConcurrencyToken();
          b.Entity<MediaAsset>().Property(x => x.Version).IsConcurrencyToken();
@@ -52,6 +54,7 @@ public sealed class PimDbContext(DbContextOptions<PimDbContext> options) : DbCon
         b.Entity<ImportBatch>(e => { e.HasKey(x => x.Id); e.Property(x => x.Status).HasConversion<string>(); e.HasIndex(x => new { x.LegalEntityId, x.ShopId, x.Checksum }).IsUnique(); e.HasMany(x => x.Rows).WithOne().HasForeignKey(x => x.ImportBatchId).OnDelete(DeleteBehavior.Cascade); });
         b.Entity<ImportRow>(e => { e.HasKey(x => x.Id); e.Property(x => x.Status).HasConversion<string>(); e.HasIndex(x => new { x.ImportBatchId, x.LineNumber }).IsUnique(); });
         b.Entity<ExceptionCase>(e => { e.HasKey(x => x.Id); e.Property(x => x.Status).HasConversion<string>(); });
+        b.Entity<ExportAttempt>().Property(x=>x.Version).IsConcurrencyToken();
         b.Entity<ExportAttempt>(e => { e.HasKey(x => x.Id); e.Property(x => x.Status).HasConversion<string>(); e.HasIndex(x => new { x.LegalEntityId, x.ShopId, x.MappingId, x.ProductVersion, x.Status }).IsUnique(); });
         b.Entity<AuditLog>().HasKey(x => x.Id);
         b.Entity<IdempotencyRecord>(e => { e.HasKey(x => x.Id); e.HasIndex(x => new { x.Scope, x.Key }).IsUnique(); });

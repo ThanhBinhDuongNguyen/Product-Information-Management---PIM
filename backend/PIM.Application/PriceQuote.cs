@@ -1,3 +1,4 @@
+using System.Globalization;
 namespace PIM.Application;
 
 // Money is stored in minor units. Quote inputs are explicit assumptions, not a live channel price.
@@ -18,6 +19,6 @@ public static class PriceQuote
         decimal fee = decimal.Round(net * x.SellerFeeRate.Value, 0, MidpointRounding.AwayFromZero);
         decimal contribution = net - fee - x.CostMinor.Value - x.OtherCostsMinor.Value;
         decimal margin = net > 0 ? contribution / net : -1;
-        return new { status = margin >= x.MinimumMarginRate ? "passed" : "blocked", netRevenueMinor = net, customerPaysMinor = net - platform, platformFundingMinor = platform, sellerVoucherMinor = seller, feeMinor = fee, contributionMinor = contribution, marginRate = margin, minimumMarginRate = x.MinimumMarginRate, assumption = "Phí trên doanh thu sau voucher người bán; voucher sàn là khoản tài trợ đã xác nhận, không cộng doanh thu lần hai." };
+        return new { status = margin >= x.MinimumMarginRate ? "passed" : "blocked", netRevenueMinor = (net).ToString("0", CultureInfo.InvariantCulture), customerPaysMinor = (net - platform).ToString("0", CultureInfo.InvariantCulture), platformFundingMinor = (platform).ToString("0", CultureInfo.InvariantCulture), sellerVoucherMinor = (seller).ToString("0", CultureInfo.InvariantCulture), feeMinor = (fee).ToString("0", CultureInfo.InvariantCulture), contributionMinor = (contribution).ToString("0", CultureInfo.InvariantCulture), marginRate = margin, minimumMarginRate = x.MinimumMarginRate, assumption = "Phí trên doanh thu sau voucher người bán; voucher sàn là khoản tài trợ đã xác nhận, không cộng doanh thu lần hai." };
     }
 }

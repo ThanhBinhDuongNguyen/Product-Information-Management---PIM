@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
@@ -37,13 +37,15 @@ public sealed class PimApiTests
         Assert.True(response.IsSuccessStatusCode, $"Expected success but received {(int)response.StatusCode}: {await response.Content.ReadAsStringAsync()}");
     }
     static async Task UploadMain(HttpClient client, string id, string code) {
+         var families=await client.GetFromJsonAsync<JsonElement>("/api/pim/families?legalEntityId=DEMO-ENTITY");
+         if(!families.EnumerateArray().Any(x=>x.GetProperty("code").GetString()=="Footwear"))await AssertSuccess(await client.PutAsJsonAsync("/api/pim/families/Footwear",new{legalEntityId="DEMO-ENTITY",label="Declared test schema",expectedVersion=0,attributes=Array.Empty<object>()}));
          using var form = new MultipartFormDataContent();
          form.Add(new StringContent("DEMO-ENTITY"), "legalEntityId"); form.Add(new StringContent(id), "productId");
          form.Add(new StringContent(code), "code"); form.Add(new StringContent("Main image"), "label"); form.Add(new StringContent("true"), "isMain");
         form.Add(new ByteArrayContent(Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==")), "file", "test.png");
          await AssertSuccess(await client.PostAsync("/api/pim/assets/upload", form));
      }
-    static object Product(string sku, bool priced = false) => new { legalEntityId = "DEMO-ENTITY", sku, name = "Test Product", family = "Footwear", uom = "EA", brandCode = "test", gtin = TestGtin(sku), netWeight = .2m, grossWeight = .3m, length = 10m, width = 5m, height = 3m, countryOfOrigin = "Vietnam", returnPolicy = "30-day return", contactEmail = "support@test.local", currency = priced ? "VND" : null, costMinor = priced ? (long?)10000L : null, salePriceMinor = priced ? (long?)20000L : null, sellerFeeRate = priced ? (decimal?).1m : null, voucherFundingMinor = priced ? (long?)0L : null, minimumMarginRate = priced ? (decimal?)0m : null, otherCostsMinor = priced ? (long?)0L : null };
+    static object Product(string sku, bool priced = false) => new { legalEntityId = "DEMO-ENTITY", sku, name = "Test Product",packagingSourceReference="DEMO measured fixture, kg/cm, sale pack",packagingMeasuredAt=new DateTimeOffset(2026,11,27,0,0,0,TimeSpan.Zero), family = "Footwear", uom = "EA", brandCode = "test", gtin = TestGtin(sku), netWeight = .2m, grossWeight = .3m, length = 10m, width = 5m, height = 3m, countryOfOrigin = "Vietnam", returnPolicy = "30-day return", contactEmail = "support@test.local", currency = priced ? "VND" : null, costMinor = priced ? (long?)10000L : null, salePriceMinor = priced ? (long?)20000L : null, sellerFeeRate = priced ? (decimal?).1m : null, voucherFundingMinor = priced ? (long?)0L : null, minimumMarginRate = priced ? (decimal?)0m : null, otherCostsMinor = priced ? (long?)0L : null };
 
     static string TestGtin(string sku) {
         var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(sku.Trim().ToUpperInvariant()));
@@ -161,7 +163,7 @@ public sealed class PimApiTests
         Assert.Equal("missingData",(await missing.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("status").GetString());
         var result = await Post(client,"/api/pim/price-quote",new { currency="VND",salePriceMinor=20000,costMinor=10000,sellerFeeRate=.1m,otherCostsMinor=0,minimumMarginRate=.1m,vouchers=new[]{new{amountMinor=2000,funding="seller"},new{amountMinor=1000,funding="seller"},new{amountMinor=1000,funding="platform"}} },"quote-funded");
         await AssertSuccess(result); var body=await result.Content.ReadFromJsonAsync<JsonElement>();
-        Assert.Equal(17000,body.GetProperty("netRevenueMinor").GetInt32()); Assert.Equal(5300,body.GetProperty("contributionMinor").GetInt32()); Assert.Equal("passed",body.GetProperty("status").GetString());
+        Assert.Equal("17000",body.GetProperty("netRevenueMinor").GetString()); Assert.Equal("5300",body.GetProperty("contributionMinor").GetString()); Assert.Equal("passed",body.GetProperty("status").GetString());
         var blocked=await Post(client,"/api/pim/price-quote",new { currency="VND",salePriceMinor=20000,costMinor=10000,sellerFeeRate=.1m,otherCostsMinor=0,minimumMarginRate=0m,vouchers=new[]{new{amountMinor=10000,funding="seller"}} },"quote-blocked");
         Assert.Equal("blocked",(await blocked.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("status").GetString());
     }
@@ -256,7 +258,7 @@ public sealed class PimApiTests
         await Login(client,"approver");await AssertSuccess(await Post(client,$"/api/pim/products/{id}/approve",new{expectedVersion=3},"snapshot-approve"));
         var export=await Post(client,"/api/pim/exports",new{legalEntityId="DEMO-ENTITY",shopId="SHOP-DEMO",productId=id,mappingId,expectedProductVersion=4},"snapshot-export");await AssertSuccess(export);
         var exported=await export.Content.ReadFromJsonAsync<JsonElement>();var exportId=exported.GetProperty("id").GetString();var csv=exported.GetProperty("csvContent").GetString();
-        Assert.Contains("attributesJson,mediaJson",csv);Assert.Contains("snapshot-main",csv);
+        Assert.Contains("attributesJson,mediaJson,packagingJson,familySchemaVersion,familyRulesJson",csv);Assert.Contains("snapshot-main",csv);
         product=await client.GetFromJsonAsync<JsonElement>("/api/pim/products/"+id);var edited=System.Text.Json.Nodes.JsonNode.Parse(product.GetRawText())!;edited["name"]="NEW NAME";
         await Login(client,"admin");await AssertSuccess(await client.PatchAsJsonAsync("/api/pim/products/"+id,new{product=edited,expectedVersion=5,reason="Changed after export"}));
         Assert.Equal(System.Text.Encoding.UTF8.GetBytes(csv!),await client.GetByteArrayAsync($"/api/pim/exports/{exportId}/csv"));
@@ -317,6 +319,33 @@ public sealed class PimApiTests
         Assert.Equal("{}",repaired.AttributesJson);Assert.Equal(7,repaired.Version);Assert.Equal(123456,repaired.CostMinor);Assert.Equal("Original",repaired.Name);
         Assert.Equal("{\"memory\":\"16\"}",(await db.Products.SingleAsync(x=>x.Id==valid.Id)).AttributesJson);
         Assert.Single(Directory.GetFiles(Path.Combine(folder,".backups"),"*.db"));
+    }
+
+    [Fact]
+    public async Task Int64_money_roundtrips_create_edit_redaction_and_quote_without_precision_loss()
+    {
+        await using var factory = new PimFactory(); using var client = Client(factory); await Login(client, "admin");
+        var input = JsonSerializer.SerializeToNode(Product("INT64-FULL", true))!;
+        input["costMinor"] = "9007199254740993"; input["salePriceMinor"] = "9223372036854775807";
+        var created = await Post(client, "/api/pim/products", input, "int64-create"); await AssertSuccess(created);
+        var body = JsonSerializer.Deserialize<JsonElement>(await created.Content.ReadAsStringAsync()); var id = body.GetProperty("id").GetString();
+        Assert.Equal("9007199254740993", body.GetProperty("costMinor").GetString()); Assert.Equal("9223372036854775807", body.GetProperty("salePriceMinor").GetString());
+        await Login(client, "editor");
+        var visible = await client.GetFromJsonAsync<JsonElement>("/api/pim/products/" + id);
+        Assert.Equal(JsonValueKind.Null, visible.GetProperty("costMinor").ValueKind);
+        Assert.Equal("9223372036854775807", visible.GetProperty("salePriceMinor").GetString());
+        var edited = System.Text.Json.Nodes.JsonNode.Parse(visible.GetRawText())!; edited["name"] = "Exact price retained";
+        await AssertSuccess(await client.PatchAsJsonAsync("/api/pim/products/" + id, new { product = edited, expectedVersion = 1, reason = "Metadata edit preserves masked money" }));
+        await Login(client, "admin");
+        var current = await client.GetFromJsonAsync<JsonElement>("/api/pim/products/" + id);
+        Assert.Equal("9007199254740993", current.GetProperty("costMinor").GetString()); Assert.Equal("9223372036854775807", current.GetProperty("salePriceMinor").GetString());
+        var quote = await Post(client, "/api/pim/price-quote", new { currency="VND", salePriceMinor="9007199254740993", costMinor="0", sellerFeeRate=0, otherCostsMinor="0", minimumMarginRate=0, vouchers=Array.Empty<object>() }, "int64-quote"); await AssertSuccess(quote);
+        var result = JsonSerializer.Deserialize<JsonElement>(await quote.Content.ReadAsStringAsync());
+        Assert.Equal("9007199254740993", result.GetProperty("netRevenueMinor").GetString()); Assert.Equal("9007199254740993", result.GetProperty("contributionMinor").GetString());
+        var negative = await Post(client, "/api/pim/price-quote", new { currency="VND", salePriceMinor="1", costMinor="9223372036854775807", sellerFeeRate=0, otherCostsMinor="9223372036854775807", minimumMarginRate=0, vouchers=Array.Empty<object>() }, "int64-negative"); await AssertSuccess(negative);
+        Assert.Equal("-18446744073709551613", JsonSerializer.Deserialize<JsonElement>(await negative.Content.ReadAsStringAsync()).GetProperty("contributionMinor").GetString());
+        var invalid = JsonSerializer.SerializeToNode(Product("INT64-INVALID", true))!; invalid["costMinor"] = 9007199254740992L;
+        Assert.Equal(HttpStatusCode.BadRequest, (await Post(client, "/api/pim/products", invalid, "int64-unsafe-number")).StatusCode);
     }
 
 }

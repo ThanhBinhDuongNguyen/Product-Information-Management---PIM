@@ -1,4 +1,4 @@
-using System.Security.Cryptography;
+﻿using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
@@ -10,7 +10,7 @@ namespace PIM.Infrastructure;
 public sealed class ConflictException(string message) : Exception(message);
 public sealed class HoldException(string code, IReadOnlyList<string> reasons) : Exception(string.Join(" ", reasons)) { public string Code { get; } = code; public IReadOnlyList<string> Reasons { get; } = reasons; }
 
-public sealed class PimService(PimDbContext db, ICurrentActor actor)
+public sealed partial class PimService(PimDbContext db, ICurrentActor actor)
 {
     public async Task<IReadOnlyList<ProductDto>> ProductsAsync(string legalEntityId, CancellationToken ct)
     {
@@ -31,12 +31,11 @@ public sealed class PimService(PimDbContext db, ICurrentActor actor)
         var canonical = input with { LegalEntityId = input.LegalEntityId.Trim(), Sku = input.Sku.Trim(), Uom = input.Uom.Trim().ToUpperInvariant(), BrandCode = input.BrandCode.Trim(), Gtin = input.Gtin?.Trim(), Currency = input.Currency?.Trim().ToUpperInvariant() };
         return await IdempotentAsync("product:create:" + canonical.LegalEntityId, idempotencyKey, canonical, async () =>
         {
-            await using var transaction = await db.Database.BeginTransactionAsync(ct);
             await EnsureWriterAsync(canonical.LegalEntityId, "SHOP-DEMO", ct);
             var values = JsonSerializer.SerializeToElement(canonical);
              foreach (var policy in await db.FieldOwnershipPolicies.Where(x => x.LegalEntityId == canonical.LegalEntityId).ToListAsync(ct)) {
                  var field = values.EnumerateObject().FirstOrDefault(x => x.Name.Equals(policy.Field, StringComparison.OrdinalIgnoreCase));
-                 if (field.Name is null || field.Value.ValueKind == JsonValueKind.Null) continue;
+                 if (field.Equals(default(JsonProperty)) || field.Value.ValueKind == JsonValueKind.Null) continue;
                  var allowed = JsonSerializer.Deserialize<string[]>(policy.AllowedRolesJson) ?? [];
                  if (!actor.Roles.Contains(PimRoles.Admin) && !allowed.Any(actor.Roles.Contains)) throw new UnauthorizedAccessException("FIELD_DENIED:" + policy.Field);
              }
@@ -44,7 +43,7 @@ public sealed class PimService(PimDbContext db, ICurrentActor actor)
             await EnsureUniqueBarcodeAsync(FromInput(canonical), ct);
             await CatalogSchema.ValidateAsync(db, FromInput(canonical), false, ct);
             var product = FromInput(canonical); product.Id = Guid.NewGuid(); product.NormalizedSku = Normalize(canonical.Sku);
-            db.Products.Add(product); await VersionAndAuditAsync(product, "Product created", "Initial catalog draft", ct); await db.SaveChangesAsync(ct); await transaction.CommitAsync(ct); return ToDto(product);
+            db.Products.Add(product);await AddDeclaredPackagingAsync(product,canonical,ct); await VersionAndAuditAsync(product, "Product created", "Initial catalog draft", ct); await db.SaveChangesAsync(ct); return ToDto(product);
         }, ct);
     }
 
@@ -54,10 +53,10 @@ public sealed class PimService(PimDbContext db, ICurrentActor actor)
         actor.RequireLegalEntity(product.LegalEntityId); actor.RequireRole(PimRoles.CatalogEditor, PimRoles.CatalogApprover, PimRoles.Steward, PimRoles.Admin);
         return await IdempotentAsync("product:update:" + id, idempotencyKey, input, async () =>
         {
-            await using var transaction = await db.Database.BeginTransactionAsync(ct);
             if (product.Version != input.ExpectedVersion) throw new ConflictException("VERSION_CONFLICT");
             await EnsureWriterAsync(product.LegalEntityId, "SHOP-DEMO", ct); Validate(input.Product);
             if (product.LegalEntityId != input.Product.LegalEntityId) throw new ArgumentException("Cannot change legal entity.");
+            if(input.Product.Sku.Trim()!=product.Sku)throw new ConflictException("SKU_IMMUTABLE: mã đã lưu không đổi hoặc tái sử dụng; tạo SKU mới khi cần.");
             if (product.Status == ProductStatus.Archived) throw new ConflictException("Archived SKU is read-only.");
             if (product.Uom != input.Product.Uom && (product.Status != ProductStatus.Draft || await db.ChannelMappings.AnyAsync(x => x.ProductId == id, ct) || await db.ExportAttempts.AnyAsync(x => x.ProductId == id, ct))) throw new ConflictException("Đổi đơn vị cần quy trình chuyển đổi được duyệt.");
             var before = JsonSerializer.SerializeToElement(ToDto(product));
@@ -66,16 +65,16 @@ public sealed class PimService(PimDbContext db, ICurrentActor actor)
             foreach (var property in after.EnumerateObject())
             {
                 var prior = before.EnumerateObject().FirstOrDefault(x => x.Name.Equals(property.Name, StringComparison.OrdinalIgnoreCase));
-                if (prior.Name is null || prior.Value.ToString() == property.Value.ToString()) continue;
+                if (prior.Equals(default(JsonProperty)) || prior.Value.ToString() == property.Value.ToString()) continue;
                 var policy = policies.FirstOrDefault(x => x.Field.Equals(property.Name, StringComparison.OrdinalIgnoreCase));
                 var allowed = policy is null ? new[] { PimRoles.CatalogEditor, PimRoles.Steward } : JsonSerializer.Deserialize<string[]>(policy.AllowedRolesJson) ?? [];
                 if (!actor.Roles.Contains(PimRoles.Admin) && !allowed.Any(actor.Roles.Contains)) throw new UnauthorizedAccessException("FIELD_DENIED:" + property.Name);
             }
             await EnsureUniqueBarcodeAsync(FromInput(input.Product), ct, product.Id);
             await CatalogSchema.ValidateAsync(db, FromInput(input.Product), false, ct);
-            Apply(product, input.Product); product.Version++; product.UpdatedAt = DateTimeOffset.UtcNow;
+            Apply(product, input.Product); product.Version++; product.UpdatedAt = DateTimeOffset.UtcNow;await AddDeclaredPackagingAsync(product,input.Product,ct);
             if (product.Status is ProductStatus.Approved or ProductStatus.Exported) product.Status = ProductStatus.Draft;
-            await VersionAndAuditAsync(product, "Product updated", input.Reason, ct); await db.SaveChangesAsync(ct); await transaction.CommitAsync(ct); return ToDto(product);
+            await VersionAndAuditAsync(product, "Product updated", input.Reason, ct); await db.SaveChangesAsync(ct); return ToDto(product);
         }, ct);
     }
 
@@ -89,6 +88,7 @@ public sealed class PimService(PimDbContext db, ICurrentActor actor)
             if (product.Version != expectedVersion) throw new ConflictException("VERSION_CONFLICT");
             await EnsureUniqueBarcodeAsync(product, ct, product.Id);
             await CatalogSchema.ValidateAsync(db, product, true, ct);
+            await RequirePackagingAsync(product,ct);
             var holds = GateErrors(product, true); if (holds.Count > 0) throw new HoldException("VALIDATION_ERROR", holds);
             if (product.Status is not (ProductStatus.Draft or ProductStatus.Enriched)) throw new ConflictException("Only Draft or Enriched products can be reviewed.");
             product.Status = ProductStatus.ReadyForReview; product.Version++; product.UpdatedAt = DateTimeOffset.UtcNow;
@@ -128,7 +128,8 @@ public sealed class PimService(PimDbContext db, ICurrentActor actor)
             var lastApproval = (await db.ApprovalRecords.Where(x => x.ProductId == id).ToListAsync(ct)).OrderByDescending(x => x.ApprovedAt).FirstOrDefault();
              var edits = await db.AuditLogs.Where(x => x.ProductId == id && x.Actor == actor.UserId && (x.Action == "Product created" || x.Action == "Product updated" || x.Action == "Media changed")).ToListAsync(ct);
              if (edits.Any(x => lastApproval is null || x.OccurredAt > lastApproval.ApprovedAt)) throw new UnauthorizedAccessException("Người sửa không được duyệt phiên bản của chính mình.");
-             var holds = GateErrors(product, true); if (holds.Count > 0) throw new HoldException("VALIDATION_ERROR", holds);
+             await RequirePackagingAsync(product,ct);
+            var holds = GateErrors(product, true); if (holds.Count > 0) throw new HoldException("VALIDATION_ERROR", holds);
              product.Status = ProductStatus.Approved; product.Version++; product.UpdatedAt = DateTimeOffset.UtcNow;
             db.ApprovalRecords.Add(new ApprovalRecord { Id = Guid.NewGuid(), ProductId = id, ProductVersion = product.Version, SubmittedBy = submission?.Actor ?? "unknown", ApprovedBy = actor.UserId, AcceptedWarningsJson = JsonSerializer.Serialize(warnings), ApprovedAt = DateTimeOffset.UtcNow });
             await VersionAndAuditAsync(product, "Approved", "Independent approval recorded", ct); await db.SaveChangesAsync(ct); return ToDto(product);
@@ -154,7 +155,6 @@ public sealed class PimService(PimDbContext db, ICurrentActor actor)
         {
             await EnsureWriterAsync(input.LegalEntityId, input.ShopId, ct);
             var product = await db.Products.SingleOrDefaultAsync(x => x.Id == input.ProductId && x.LegalEntityId == input.LegalEntityId, ct) ?? throw new KeyNotFoundException();
-            await using var transaction = await db.Database.BeginTransactionAsync(ct);
             // SQLite cannot translate DateTimeOffset range comparisons. Restrict by the
             // business key in SQL, then evaluate the effective interval in the domain.
             var candidates = await db.ChannelMappings.Where(x => x.LegalEntityId == input.LegalEntityId && x.Channel == input.Channel && x.ShopId == input.ShopId && x.ListingId == input.ListingId && x.VariantId == input.VariantId && x.Status != MappingStatus.Withdrawn).ToListAsync(ct);
@@ -162,7 +162,7 @@ public sealed class PimService(PimDbContext db, ICurrentActor actor)
             if (conflicting) throw new ConflictException("A listing variant already has an active mapping at this effective time.");
             var version = (await db.ChannelMappings.Where(x => x.LegalEntityId == input.LegalEntityId && x.Channel == input.Channel && x.ShopId == input.ShopId && x.ListingId == input.ListingId && x.VariantId == input.VariantId).Select(x => (int?)x.MappingVersion).MaxAsync(ct) ?? 0) + 1;
             var mapping = new ChannelMapping { Id = Guid.NewGuid(), LegalEntityId = input.LegalEntityId, ProductId = product.Id, Channel = input.Channel, ShopId = input.ShopId, ListingId = input.ListingId, VariantId = input.VariantId, MappingVersion = version, EffectiveAt = input.EffectiveAt, Status = MappingStatus.Active, Uom = input.Uom };
-            db.ChannelMappings.Add(mapping); await AddAuditAsync(product.LegalEntityId, product.Id, "Mapping created", $"{input.Channel}/{input.ShopId}/{input.ListingId}", ct); await AddH03Async(mapping, product, ct); await db.SaveChangesAsync(ct); await transaction.CommitAsync(ct); return mapping;
+            db.ChannelMappings.Add(mapping); await AddAuditAsync(product.LegalEntityId, product.Id, "Mapping created", $"{input.Channel}/{input.ShopId}/{input.ListingId}", ct); await AddH03Async(mapping, product, ct); await db.SaveChangesAsync(ct); return mapping;
         }, ct);
     }
 
@@ -172,6 +172,7 @@ public sealed class PimService(PimDbContext db, ICurrentActor actor)
         actor.RequireLegalEntity(old.LegalEntityId); actor.RequireShop(old.ShopId); actor.RequireRole(PimRoles.CatalogEditor, PimRoles.Admin);
         return await IdempotentAsync("mapping:supersede:" + old.Id, idempotencyKey, input, async () =>
         {
+            if(await db.ExportAttempts.AnyAsync(x=>x.MappingId==old.Id&&x.Status==ExportStatus.WithdrawalPending,ct))throw new ConflictException("LISTING_WITHDRAWAL_PENDING");
             if (old.Version != input.ExpectedVersion || old.Status != MappingStatus.Active) throw new ConflictException("VERSION_CONFLICT"); await EnsureWriterAsync(old.LegalEntityId, old.ShopId, ct); if (input.EffectiveAt <= old.EffectiveAt) throw new ArgumentException("Replacement must be effective after current mapping.");
             old.EffectiveUntil = input.EffectiveAt; old.Status = MappingStatus.Superseded; old.Version++;
             var product = await db.Products.FindAsync([old.ProductId], ct) ?? throw new KeyNotFoundException(); await AddH03Async(old, product, ct); await AddAuditAsync(old.LegalEntityId, old.ProductId, "Mapping superseded", old.Id.ToString(), ct); await db.SaveChangesAsync(ct); return old;
@@ -210,7 +211,6 @@ public sealed class PimService(PimDbContext db, ICurrentActor actor)
         return await IdempotentAsync("import:commit:" + batchId, idempotencyKey, new { batchId }, async () =>
         {
             if (batch.Status != ImportStatus.Previewed) return batch; await EnsureWriterAsync(batch.LegalEntityId, batch.ShopId, ct);
-            await using var transaction = await db.Database.BeginTransactionAsync(ct);
             foreach (var row in batch.Rows.Where(x => x.Status is ImportRowStatus.Accepted or ImportRowStatus.Pending))
             {
                 // Preview rows are accepted from the API in camelCase. Keep the persisted
@@ -221,7 +221,7 @@ public sealed class PimService(PimDbContext db, ICurrentActor actor)
                 else if (row.ExpectedVersion.HasValue && product.Version != row.ExpectedVersion) { row.Status = ImportRowStatus.Rejected; row.Error = "stale product version"; }
                 else { if (row.ExpectedVersion is null) { row.Status = ImportRowStatus.Rejected; row.Error = "Expected version required for updates"; continue; } if (product.Status == ProductStatus.Archived) { row.Status = ImportRowStatus.Rejected; row.Error = "Archived SKU is read-only"; continue; } product.Status = ProductStatus.Draft; product.Name = raw.Name ?? product.Name; product.Family = raw.Family ?? product.Family; product.Version++; product.UpdatedAt = DateTimeOffset.UtcNow; await VersionAndAuditAsync(product, "Imported patch", $"Batch {batch.Id}", ct); row.Status = ImportRowStatus.Accepted; }
             }
-            batch.Status = batch.Rows.Any(x => x.Status == ImportRowStatus.Rejected) ? ImportStatus.CommittedWithErrors : ImportStatus.Committed; await AddAuditAsync(batch.LegalEntityId, null, "Import committed", batch.Id.ToString(), ct); await db.SaveChangesAsync(ct); await transaction.CommitAsync(ct); return batch;
+            batch.Status = batch.Rows.Any(x => x.Status == ImportRowStatus.Rejected) ? ImportStatus.CommittedWithErrors : ImportStatus.Committed; await AddAuditAsync(batch.LegalEntityId, null, "Import committed", batch.Id.ToString(), ct); await db.SaveChangesAsync(ct); return batch;
         }, ct);
     }
 
@@ -233,16 +233,20 @@ public sealed class PimService(PimDbContext db, ICurrentActor actor)
             var product = await db.Products.Include(x => x.Assets).SingleOrDefaultAsync(x => x.Id == input.ProductId && x.LegalEntityId == input.LegalEntityId, ct) ?? throw new KeyNotFoundException();
             var mapping = await db.ChannelMappings.SingleOrDefaultAsync(x => x.Id == input.MappingId && x.ShopId == input.ShopId && x.LegalEntityId == input.LegalEntityId && x.ProductId == input.ProductId && x.Status == MappingStatus.Active, ct) ?? throw new KeyNotFoundException();
             await EnsureWriterAsync(product.LegalEntityId, input.ShopId, ct);
+            if(await db.ExportAttempts.AnyAsync(x=>x.MappingId==mapping.Id&&x.Status==ExportStatus.WithdrawalPending,ct))throw new ConflictException("LISTING_WITHDRAWAL_PENDING");
             if (product.Version != input.ExpectedProductVersion) throw new ConflictException("VERSION_CONFLICT");
             await EnsureUniqueBarcodeAsync(product, ct, product.Id);
             await CatalogSchema.ValidateAsync(db, product, true, ct);
+            await RequirePackagingAsync(product,ct);
             var holds = GateErrors(product, true); if (holds.Count > 0) throw new HoldException("VALIDATION_ERROR", holds);
             if (product.Status is not (ProductStatus.Approved or ProductStatus.Exported)) throw new HoldException("VALIDATION_ERROR", ["Product must be Approved before export."]);
             var approvedVersion = await db.ApprovalRecords.Where(x => x.ProductId == product.Id).MaxAsync(x => (int?)x.ProductVersion, ct) ?? product.Version;
             var existingAttempt = await db.ExportAttempts.SingleOrDefaultAsync(x => x.MappingId == mapping.Id && x.ProductVersion == approvedVersion && x.Status != ExportStatus.Blocked, ct);
             if (existingAttempt is not null) return existingAttempt;
             var attempt = new ExportAttempt { Id = Guid.NewGuid(), LegalEntityId = input.LegalEntityId, ShopId = input.ShopId, ProductId = product.Id, MappingId = mapping.Id, ProductVersion = approvedVersion, Status = ExportStatus.Exported, Evidence = "CSV generated; publication evidence required" };
-            attempt.CsvContent = ExportCsv.Build(ToDto(product), mapping, approvedVersion, product.Assets.Where(x => !x.RightsRevoked && x.Content is { Length: > 0 } && (x.RightsEffectiveUntil is null || x.RightsEffectiveUntil > DateTimeOffset.UtcNow)));
+            var measured=(await db.PackagingMeasurements.AsNoTracking().Where(x=>x.ProductId==product.Id).ToListAsync(ct)).GroupBy(x=>x.Context).Select(g=>g.MaxBy(x=>x.Version)!).ToArray();
+            var familySchema=await db.CatalogFamilies.AsNoTracking().SingleAsync(x=>x.LegalEntityId==product.LegalEntityId&&x.Code==product.Family,ct);
+            attempt.CsvContent = ExportCsv.Build(ToDto(product), mapping, approvedVersion, product.Assets.Where(x => !x.RightsRevoked && x.Content is { Length: > 0 } && (x.RightsEffectiveUntil is null || x.RightsEffectiveUntil > DateTimeOffset.UtcNow)),measured,familySchema.Version,familySchema.RulesJson);
             db.ExportAttempts.Add(attempt); product.Status = ProductStatus.Exported; product.Version++; await AddAuditAsync(product.LegalEntityId, product.Id, "Export generated", attempt.Id.ToString(), ct); await db.SaveChangesAsync(ct); return attempt;
         }, ct);
     }
@@ -250,7 +254,7 @@ public sealed class PimService(PimDbContext db, ICurrentActor actor)
     public async Task<ExportAttempt?> AddPublicationEvidenceAsync(Guid id, string evidence, string idempotencyKey, CancellationToken ct)
     {
         var item = await db.ExportAttempts.SingleOrDefaultAsync(x => x.Id == id, ct); if (item is null) return null; actor.RequireLegalEntity(item.LegalEntityId); actor.RequireShop(item.ShopId); actor.RequireRole(PimRoles.CatalogApprover, PimRoles.Admin);
-        return await IdempotentAsync("export:evidence:" + id, idempotencyKey, new { evidence }, async () => { if (string.IsNullOrWhiteSpace(evidence)) throw new ArgumentException("Publication evidence is required."); if (item.Status != ExportStatus.Exported) throw new ConflictException("Only exported attempts can receive evidence."); item.Status = ExportStatus.PublishedExternal; item.Evidence = evidence; await AddAuditAsync(item.LegalEntityId, item.ProductId, "Publication evidence", evidence, ct); await db.SaveChangesAsync(ct); return item; }, ct);
+        return await IdempotentAsync("export:evidence:" + id, idempotencyKey, new { evidence }, async () => { if (string.IsNullOrWhiteSpace(evidence)) throw new ArgumentException("Publication evidence is required."); if (item.Status != ExportStatus.Exported) throw new ConflictException("Only exported attempts can receive evidence."); item.Status = ExportStatus.PublishedExternal;item.Version++; item.Evidence = evidence; await AddAuditAsync(item.LegalEntityId, item.ProductId, "Publication evidence", evidence, ct); await db.SaveChangesAsync(ct); return item; }, ct);
     }
 
     public async Task<SourceAuthority> SwitchSourceAsync(SourceSwitchInput input, string idempotencyKey, CancellationToken ct)
@@ -285,15 +289,16 @@ public sealed class PimService(PimDbContext db, ICurrentActor actor)
         product.Version++; product.UpdatedAt = DateTimeOffset.UtcNow; if (product.Status is ProductStatus.Approved or ProductStatus.Exported or ProductStatus.ReadyForReview) product.Status = ProductStatus.Draft;
         await VersionAndAuditAsync(product, "Media changed", reason, ct);
     }
-    private async Task EnsureWriterAsync(string legalEntityId, string shopId, CancellationToken ct) { var source = await db.SourceAuthorities.SingleOrDefaultAsync(x => x.LegalEntityId == legalEntityId && x.ShopId == shopId, ct); if (source?.Mode is SourceMode.Connected or SourceMode.Frozen) throw new ConflictException("SOURCE_STALE"); }
-    private async Task<T> IdempotentAsync<T>(string scope, string key, object payload, Func<Task<T>> action, CancellationToken ct, bool persist = true)
+    private async Task EnsureWriterAsync(string legalEntityId, string shopId, CancellationToken ct) { var source = await db.SourceAuthorities.SingleOrDefaultAsync(x => x.LegalEntityId == legalEntityId && x.ShopId == shopId, ct); if (source?.Mode is SourceMode.Connected or SourceMode.Frozen) throw new ConflictException("SOURCE_STALE");if(source is not null)source.Version++; }
+    private async Task<T> IdempotentAsync<T>(string scope,string key,object payload,Func<Task<T>> action,CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(key)) throw new ArgumentException("Idempotency-Key is required."); var hash = Hash(JsonSerializer.Serialize(payload)); var prior = await db.IdempotencyRecords.SingleOrDefaultAsync(x => x.Scope == scope && x.Key == key, ct);
-        if (prior is not null) { if (prior.PayloadHash != hash) throw new ConflictException("IDEMPOTENCY_CONFLICT"); return JsonSerializer.Deserialize<T>(prior.ResponseJson)!; }
-        var result = await action(); if (!persist) return result;
-        db.IdempotencyRecords.Add(new IdempotencyRecord { Id = Guid.NewGuid(), Scope = scope, Key = key, PayloadHash = hash, StatusCode = 200, ResponseJson = JsonSerializer.Serialize(result) });
-        try { await db.SaveChangesAsync(ct); } catch (DbUpdateException) { var concurrent = await db.IdempotencyRecords.SingleOrDefaultAsync(x => x.Scope == scope && x.Key == key, ct); if (concurrent is null || concurrent.PayloadHash != hash) throw new ConflictException("IDEMPOTENCY_CONFLICT"); return JsonSerializer.Deserialize<T>(concurrent.ResponseJson)!; }
-        return result;
+        if(string.IsNullOrWhiteSpace(key))throw new ArgumentException("Idempotency-Key is required.");var hash=Hash(JsonSerializer.Serialize(payload));
+        await using var transaction=await db.Database.BeginTransactionAsync(ct);
+        var prior=await db.IdempotencyRecords.SingleOrDefaultAsync(x=>x.Scope==scope&&x.Key==key,ct);
+        if(prior is not null){if(prior.PayloadHash!=hash)throw new ConflictException("IDEMPOTENCY_CONFLICT");return JsonSerializer.Deserialize<T>(prior.ResponseJson)!;}
+        try{
+            var result=await action();db.IdempotencyRecords.Add(new IdempotencyRecord{Id=Guid.NewGuid(),Scope=scope,Key=key,PayloadHash=hash,StatusCode=200,ResponseJson=JsonSerializer.Serialize(result)});await db.SaveChangesAsync(ct);await transaction.CommitAsync(ct);return result;
+        }catch(DbUpdateException){await transaction.RollbackAsync(ct);db.ChangeTracker.Clear();var concurrent=await db.IdempotencyRecords.SingleOrDefaultAsync(x=>x.Scope==scope&&x.Key==key,ct);if(concurrent is not null&&concurrent.PayloadHash==hash)return JsonSerializer.Deserialize<T>(concurrent.ResponseJson)!;throw new ConflictException("CONCURRENT_UPDATE: tải lại hoặc retry đúng command key.");}
     }
     private async Task EnsureUniqueBarcodeAsync(Product product, CancellationToken ct, Guid? exceptId = null)
     {

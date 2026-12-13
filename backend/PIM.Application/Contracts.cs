@@ -1,8 +1,8 @@
-using PIM.Domain;
+﻿using PIM.Domain;
 
 namespace PIM.Application;
 
-public sealed record ProductInput(string LegalEntityId, string Sku, string Name, string Family, string Uom, string BrandCode, string? Gtin, decimal? NetWeight, decimal? GrossWeight, decimal? Length, decimal? Width, decimal? Height, string? CountryOfOrigin, int? WarrantyMonths, string? ReturnPolicy, string? ContactEmail, string? Currency, long? CostMinor, long? SalePriceMinor, decimal? SellerFeeRate, long? VoucherFundingMinor, Dictionary<string,string>? Attributes = null, decimal? MinimumMarginRate = null, long? OtherCostsMinor = null);
+public sealed record ProductInput(string LegalEntityId, string Sku, string Name, string Family, string Uom, string BrandCode, string? Gtin, decimal? NetWeight, decimal? GrossWeight, decimal? Length, decimal? Width, decimal? Height, string? CountryOfOrigin, int? WarrantyMonths, string? ReturnPolicy, string? ContactEmail, string? Currency, long? CostMinor, long? SalePriceMinor, decimal? SellerFeeRate, long? VoucherFundingMinor, Dictionary<string,string>? Attributes = null, decimal? MinimumMarginRate = null, long? OtherCostsMinor = null,string? PackagingSourceReference=null,DateTimeOffset? PackagingMeasuredAt=null);
 public sealed record UpdateProductInput(ProductInput Product, int ExpectedVersion, string Reason);
 public sealed record CreateMappingInput(string LegalEntityId, Guid ProductId, string Channel, string ShopId, string ListingId, string VariantId, DateTimeOffset EffectiveAt, string Uom);
 public sealed record SupersedeMappingInput(Guid MappingId, DateTimeOffset EffectiveAt, int ExpectedVersion);
